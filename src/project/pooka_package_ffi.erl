@@ -491,7 +491,8 @@ validate_native_config(Config) ->
         false -> package_fail("rebar configuration must contain key/value tuples")
     end,
     case lists:any(fun(Key) -> proplists:get_value(Key, Config, []) =/= [] end,
-            [plugins, overrides, port_specs, port_env, pc_port_specs, pc_port_env]) of
+            [plugins, port_specs, port_env, pc_port_specs, pc_port_env]) orelse
+            unsupported_overrides(proplists:get_value(overrides, Config, [])) of
         true -> package_fail("Native package requires unsupported compilation plugins, overrides or native build configuration");
         false -> ok
     end,
@@ -505,6 +506,15 @@ validate_native_config(Config) ->
         true -> package_fail("Native package requires unsupported compilation hooks");
         false -> ok
     end.
+
+%% PGO clears dependency plugins that Pooka never loads. Other overrides
+%% can change dependency compilation and still need explicit support.
+unsupported_overrides(Overrides) when is_list(Overrides) ->
+    lists:any(fun
+        ({override, Dependency, [{plugins, []}]}) when is_atom(Dependency) -> false;
+        (_) -> true
+    end, Overrides);
+unsupported_overrides(_) -> true.
 
 build_hook({Command, _}) -> not development_command(Command);
 build_hook({_, Command, _}) -> not development_command(Command);
