@@ -4,6 +4,8 @@
 
 ### LSP
 
+- Remove unused imports and selective import members in a single active-file edit.
+
 - Show incoming and outgoing calls for resolved functions and methods (#110).
 - Cancel queued editor navigation and completion requests when the client no longer needs them (#109).
 - Go to the declaration of a value’s inferred nominal type (#108).
