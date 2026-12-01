@@ -195,7 +195,7 @@ dispatch(#{<<"method">> := <<"initialize">>, <<"id">> := Id}=Request, starting, 
     reply(Id,#{capabilities => #{positionEncoding => <<"utf-16">>,
         documentFormattingProvider => true, documentSymbolProvider => true, definitionProvider => true, typeDefinitionProvider => true, hoverProvider => true, completionProvider => #{triggerCharacters => [<<".">>]},
         signatureHelpProvider => #{triggerCharacters => [<<"(">>,<<",">>]},
-        codeActionProvider => #{codeActionKinds => [<<"quickfix">>, <<"source.organizeImports">>, <<"refactor.rewrite">>]},
+        codeActionProvider => #{codeActionKinds => [<<"quickfix">>, <<"source.fixAll.pooka">>, <<"source.organizeImports">>, <<"refactor.rewrite">>]},
         semanticTokensProvider => #{full => true,
             legend => #{tokenTypes => 'tools@lsp@semantic':legend(),
                         tokenModifiers => [<<"declaration">>,<<"readonly">>]}},
@@ -456,13 +456,20 @@ supports_versioned_edits(#{<<"params">> := #{<<"capabilities">> :=
 supports_versioned_edits(_) -> false.
 
 quick_fixes(Uri,Range,Context,Revision) ->
-    Only = maps:get(<<"only">>,Context,[<<"quickfix">>]),
-    case {get(lsp_versioned_edits),get(lsp_quick_fixes),lists:member(<<"quickfix">>,Only)} of
-        {true,{Revision,ByUri},true} ->
-            [Action || {DiagnosticRange,Action} <- maps:get(Uri,ByUri,[]),
-                       intersects(Range,DiagnosticRange)];
+    Only = maps:get(<<"only">>,Context,[<<"quickfix">>, <<"source">>]),
+    case {get(lsp_versioned_edits),get(lsp_quick_fixes)} of
+        {true,{Revision,ByUri}} ->
+            [Action || {DiagnosticRange,#{kind := Kind}=Action} <- maps:get(Uri,ByUri,[]),
+                       requested_kind(Kind,Only) andalso
+                       (Kind =/= <<"quickfix">> orelse intersects(Range,DiagnosticRange))];
         _ -> []
     end.
+
+requested_kind(<<"quickfix">>,Only) -> lists:member(<<"quickfix">>,Only);
+requested_kind(Kind,Only) ->
+    lists:any(fun(Parent) ->
+        Parent =:= Kind orelse binary:match(Kind,<<Parent/binary,".">>) =:= {0,byte_size(Parent)+1}
+    end,Only).
 
 organize_imports(Uri,Context,Docs) ->
     Kind = <<"source.organizeImports">>,
@@ -578,9 +585,26 @@ analyze_group({ok,Root},Files) ->
         Items = for_document(Path,Root,Source,Open,Diagnostics),
         Actions = lists:append([quick_fix_edits(Value,Item,Path,Root,Uri,Version,Source)
                                 || {Value,Item} <- Items]),
-        {Uri,Version,[Item || {_,Item} <- Items],Actions}
+        {Uri,Version,[Item || {_,Item} <- Items],Actions ++ unused_import_action(Items,Path,Uri,Version,Source)}
      end || {Uri,Path,Version,Source} <- Files];
 analyze_group(_,Files) -> [{Uri,Version,[],[]} || {Uri,_,Version,_} <- Files].
+
+unused_import_action(Items,Path,Uri,Version,Source) ->
+    Unused = [Offset || {#{<<"id">> := Id,<<"labels">> := [
+                              #{<<"location">> := #{<<"start">> := #{<<"byte_offset">> := Offset}}}|_]},_} <- Items,
+                        Id =:= <<"analysis.unused_import">> orelse Id =:= <<"analysis.unused_imported_name">>],
+    case Unused of
+        [] -> [];
+        _ -> case 'tools@lsp@unused_imports':edits(Path,Source,Unused) of
+            [] -> [];
+            Edits -> [{undefined,
+                       #{title => <<"Remove all unused imports">>,kind => <<"source.fixAll.pooka">>,
+                         edit => #{documentChanges => [
+                             #{textDocument => #{uri => Uri,version => Version},
+                               edits => [#{range => offset_range(Start,End,Source),newText => Text}
+                                         || {Start,End,Text} <- Edits]}]}}}]
+        end
+    end.
 
 for_document(Path,Root,Source,Open,Diagnostics) ->
     lists:filtermap(fun(Diagnostic) ->

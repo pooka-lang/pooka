@@ -4,6 +4,7 @@
 
 ### LSP
 
+- Remove unused imports and selective import members in a single active-file edit.
 - Organize imports in the active file, sorting modules and removing identical imports.
 - Generate an explicit constructor from the uninitialized fields of a class in the active file.
 
