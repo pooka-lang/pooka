@@ -5,6 +5,9 @@
 ### LSP
 
 - Suggest imports for unresolved names exported by visible modules.
+- Remove unused imports and selective import members in a single active-file edit.
+- Organize imports in the active file, sorting modules and removing identical imports.
+- Generate an explicit constructor from the uninitialized fields of a class in the active file.
 
 - Show incoming and outgoing calls for resolved functions and methods (#110).
 - Cancel queued editor navigation and completion requests when the client no longer needs them (#109).

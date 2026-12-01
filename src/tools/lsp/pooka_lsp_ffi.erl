@@ -195,7 +195,7 @@ dispatch(#{<<"method">> := <<"initialize">>, <<"id">> := Id}=Request, starting, 
     reply(Id,#{capabilities => #{positionEncoding => <<"utf-16">>,
         documentFormattingProvider => true, documentSymbolProvider => true, definitionProvider => true, typeDefinitionProvider => true, hoverProvider => true, completionProvider => #{triggerCharacters => [<<".">>]},
         signatureHelpProvider => #{triggerCharacters => [<<"(">>,<<",">>]},
-        codeActionProvider => #{codeActionKinds => [<<"quickfix">>]},
+        codeActionProvider => #{codeActionKinds => [<<"quickfix">>, <<"source.fixAll.pooka">>, <<"source.organizeImports">>, <<"refactor.rewrite">>]},
         semanticTokensProvider => #{full => true,
             legend => #{tokenTypes => 'tools@lsp@semantic':legend(),
                         tokenModifiers => [<<"declaration">>,<<"readonly">>]}},
@@ -340,7 +340,7 @@ dispatch(#{<<"method">> := <<"textDocument/codeAction">>, <<"id">> := Id,
            <<"params">> := #{<<"textDocument">> := #{<<"uri">> := Uri},
                             <<"range">> := Range, <<"context">> := Context}},
          running, Docs, R, T, Analyzer) ->
-    reply(Id,quick_fixes(Uri,Range,Context,R)),
+    reply(Id,quick_fixes(Uri,Range,Context,R) ++ organize_imports(Uri,Context,Docs) ++ constructor_action(Uri,Range,Context,Docs)),
     loop(running,Docs,R,T,Analyzer);
 dispatch(#{<<"method">> := <<"textDocument/formatting">>, <<"id">> := Id,
            <<"params">> := #{<<"textDocument">> := #{<<"uri">> := Uri}}}, running, Docs, R, T, Analyzer) ->
@@ -456,13 +456,59 @@ supports_versioned_edits(#{<<"params">> := #{<<"capabilities">> :=
 supports_versioned_edits(_) -> false.
 
 quick_fixes(Uri,Range,Context,Revision) ->
-    Only = maps:get(<<"only">>,Context,[<<"quickfix">>]),
-    case {get(lsp_versioned_edits),get(lsp_quick_fixes),lists:member(<<"quickfix">>,Only)} of
-        {true,{Revision,ByUri},true} ->
-            [Action || {DiagnosticRange,Action} <- maps:get(Uri,ByUri,[]),
-                       intersects(Range,DiagnosticRange)];
+    Only = maps:get(<<"only">>,Context,[<<"quickfix">>, <<"source">>]),
+    case {get(lsp_versioned_edits),get(lsp_quick_fixes)} of
+        {true,{Revision,ByUri}} ->
+            [Action || {DiagnosticRange,#{kind := Kind}=Action} <- maps:get(Uri,ByUri,[]),
+                       requested_kind(Kind,Only) andalso
+                       (Kind =/= <<"quickfix">> orelse intersects(Range,DiagnosticRange))];
         _ -> []
     end.
+
+requested_kind(<<"quickfix">>,Only) -> lists:member(<<"quickfix">>,Only);
+requested_kind(Kind,Only) ->
+    lists:any(fun(Parent) ->
+        Parent =:= Kind orelse binary:match(Kind,<<Parent/binary,".">>) =:= {0,byte_size(Parent)+1}
+    end,Only).
+
+organize_imports(Uri,Context,Docs) ->
+    Kind = <<"source.organizeImports">>,
+    Kinds = maps:get(<<"only">>,Context,[Kind]),
+    Allowed = lists:member(<<"source">>,Kinds) orelse lists:member(Kind,Kinds),
+    case {get(lsp_versioned_edits),Allowed,maps:find(Uri,Docs)} of
+        {true,true,{ok,{Path,Version,Source}}} ->
+            case 'tools@lsp@organize_imports':edit(Path,Source) of
+                {ok,{Start,End,Text}} ->
+                    [#{title => <<"Organize imports">>,kind => Kind,
+                       edit => #{documentChanges => [
+                           #{textDocument => #{uri => Uri,version => Version},
+                             edits => [#{range => offset_range(Start,End,Source),newText => Text}]}
+                       ]}}];
+                {error,nil} -> []
+            end;
+        _ -> []
+    end.
+constructor_action(Uri,#{<<"start">> := Position},Context,Docs) ->
+    Kinds = maps:get(<<"only">>,Context,[<<"refactor.rewrite">>]),
+    Allowed = lists:member(<<"refactor">>,Kinds) orelse lists:member(<<"refactor.rewrite">>,Kinds),
+    case {get(lsp_versioned_edits),Allowed,maps:find(Uri,Docs)} of
+        {true,true,{ok,{Path,Version,Source}}} ->
+            case byte_offset(Position,Source) of
+                {ok,Offset} ->
+                    case 'tools@lsp@constructor_action':edit(Path,Source,Offset) of
+                        {ok,{Start,End,Text}} ->
+                            [#{title => <<"Generate constructor">>,kind => <<"refactor.rewrite">>,
+                               edit => #{documentChanges => [
+                                   #{textDocument => #{uri => Uri,version => Version},
+                                     edits => [#{range => offset_range(Start,End,Source),newText => Text}]}
+                               ]}}];
+                        {error,nil} -> []
+                    end;
+                error -> []
+            end;
+        _ -> []
+    end;
+constructor_action(_,_,_,_) -> [].
 
 intersects(#{<<"start">> := Start,<<"end">> := End},#{start := From,'end' := To}) ->
     point(Start) =< point(To) andalso point(End) >= point(From);
@@ -539,9 +585,26 @@ analyze_group({ok,Root},Files) ->
         Items = for_document(Path,Root,Source,Open,Diagnostics),
         Actions = lists:append([quick_fix_edits(Value,Item,Path,Root,Uri,Version,Source)
                                 || {Value,Item} <- Items]),
-        {Uri,Version,[Item || {_,Item} <- Items],Actions}
+        {Uri,Version,[Item || {_,Item} <- Items],Actions ++ unused_import_action(Items,Path,Uri,Version,Source)}
      end || {Uri,Path,Version,Source} <- Files];
 analyze_group(_,Files) -> [{Uri,Version,[],[]} || {Uri,_,Version,_} <- Files].
+
+unused_import_action(Items,Path,Uri,Version,Source) ->
+    Unused = [Offset || {#{<<"id">> := Id},#{range := #{start := Position}}} <- Items,
+                        Id =:= <<"analysis.unused_import">> orelse Id =:= <<"analysis.unused_imported_name">>,
+                        {ok,Offset} <- [byte_offset(Position,Source)]],
+    case Unused of
+        [] -> [];
+        _ -> case 'tools@lsp@unused_imports':edits(Path,Source,Unused) of
+            [] -> [];
+            Edits -> [{undefined,
+                       #{title => <<"Remove all unused imports">>,kind => <<"source.fixAll.pooka">>,
+                         edit => #{documentChanges => [
+                             #{textDocument => #{uri => Uri,version => Version},
+                               edits => [#{range => offset_range(Start,End,Source),newText => Text}
+                                         || {Start,End,Text} <- Edits]}]}}}]
+        end
+    end.
 
 for_document(Path,Root,Source,Open,Diagnostics) ->
     lists:filtermap(fun(Diagnostic) ->
