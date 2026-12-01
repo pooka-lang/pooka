@@ -590,9 +590,9 @@ analyze_group({ok,Root},Files) ->
 analyze_group(_,Files) -> [{Uri,Version,[],[]} || {Uri,_,Version,_} <- Files].
 
 unused_import_action(Items,Path,Uri,Version,Source) ->
-    Unused = [Offset || {#{<<"id">> := Id},#{range := #{start := Position}}} <- Items,
-                        Id =:= <<"analysis.unused_import">> orelse Id =:= <<"analysis.unused_imported_name">>,
-                        {ok,Offset} <- [byte_offset(Position,Source)]],
+    Unused = [Offset || {#{<<"id">> := Id,<<"labels">> := [
+                              #{<<"location">> := #{<<"start">> := #{<<"byte_offset">> := Offset}}}|_]},_} <- Items,
+                        Id =:= <<"analysis.unused_import">> orelse Id =:= <<"analysis.unused_imported_name">>],
     case Unused of
         [] -> [];
         _ -> case 'tools@lsp@unused_imports':edits(Path,Source,Unused) of
