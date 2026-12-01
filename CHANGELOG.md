@@ -22,6 +22,7 @@
 
 ### Fixed
 
+- Accept Rebar dependency overrides that only clear plugins, as used by PGO.
 - Build parameter-only subclass fields in one tuple update (#124).
 - Preserve tail calls when a binding contains nested Result propagation (#123).
 - Generate fresh Result propagation variables across nested closures (#121).

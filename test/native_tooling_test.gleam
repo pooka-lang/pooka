@@ -54,6 +54,16 @@ pub fn project_plugins_and_development_hooks_do_not_block_dependency_builds_test
     == Ok("42\n")
 }
 
+pub fn clearing_a_dependencies_plugins_preserves_native_compilation_test() {
+  use directory <- support.with_directory("native_plugin_override")
+  let owner = fixture(directory)
+  support.write(
+    directory <> "/rebar.config",
+    "{overrides,[{override,backoff,[{plugins,[]}]}]}.\n",
+  )
+  let assert Ok(_) = compile(directory, owner)
+}
+
 pub fn config_and_script_bindings_and_cwd_are_available_in_an_isolated_vm_test() {
   use directory <- support.with_directory("native_script_bindings")
   let owner = fixture(directory)
