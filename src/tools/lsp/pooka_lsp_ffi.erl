@@ -195,7 +195,7 @@ dispatch(#{<<"method">> := <<"initialize">>, <<"id">> := Id}=Request, starting, 
     reply(Id,#{capabilities => #{positionEncoding => <<"utf-16">>,
         documentFormattingProvider => true, documentSymbolProvider => true, definitionProvider => true, typeDefinitionProvider => true, hoverProvider => true, completionProvider => #{triggerCharacters => [<<".">>]},
         signatureHelpProvider => #{triggerCharacters => [<<"(">>,<<",">>]},
-        codeActionProvider => #{codeActionKinds => [<<"quickfix">>]},
+        codeActionProvider => #{codeActionKinds => [<<"quickfix">>, <<"refactor.rewrite">>]},
         semanticTokensProvider => #{full => true,
             legend => #{tokenTypes => 'tools@lsp@semantic':legend(),
                         tokenModifiers => [<<"declaration">>,<<"readonly">>]}},
@@ -340,7 +340,7 @@ dispatch(#{<<"method">> := <<"textDocument/codeAction">>, <<"id">> := Id,
            <<"params">> := #{<<"textDocument">> := #{<<"uri">> := Uri},
                             <<"range">> := Range, <<"context">> := Context}},
          running, Docs, R, T, Analyzer) ->
-    reply(Id,quick_fixes(Uri,Range,Context,R)),
+    reply(Id,quick_fixes(Uri,Range,Context,R) ++ constructor_action(Uri,Range,Context,Docs)),
     loop(running,Docs,R,T,Analyzer);
 dispatch(#{<<"method">> := <<"textDocument/formatting">>, <<"id">> := Id,
            <<"params">> := #{<<"textDocument">> := #{<<"uri">> := Uri}}}, running, Docs, R, T, Analyzer) ->
@@ -463,6 +463,28 @@ quick_fixes(Uri,Range,Context,Revision) ->
                        intersects(Range,DiagnosticRange)];
         _ -> []
     end.
+
+constructor_action(Uri,#{<<"start">> := Position},Context,Docs) ->
+    Kinds = maps:get(<<"only">>,Context,[<<"refactor.rewrite">>]),
+    Allowed = lists:member(<<"refactor">>,Kinds) orelse lists:member(<<"refactor.rewrite">>,Kinds),
+    case {get(lsp_versioned_edits),Allowed,maps:find(Uri,Docs)} of
+        {true,true,{ok,{Path,Version,Source}}} ->
+            case byte_offset(Position,Source) of
+                {ok,Offset} ->
+                    case 'tools@lsp@constructor_action':edit(Path,Source,Offset) of
+                        {ok,{Start,End,Text}} ->
+                            [#{title => <<"Generate constructor">>,kind => <<"refactor.rewrite">>,
+                               edit => #{documentChanges => [
+                                   #{textDocument => #{uri => Uri,version => Version},
+                                     edits => [#{range => offset_range(Start,End,Source),newText => Text}]}
+                               ]}}];
+                        {error,nil} -> []
+                    end;
+                error -> []
+            end;
+        _ -> []
+    end;
+constructor_action(_,_,_,_) -> [].
 
 intersects(#{<<"start">> := Start,<<"end">> := End},#{start := From,'end' := To}) ->
     point(Start) =< point(To) andalso point(End) >= point(From);
