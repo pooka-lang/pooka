@@ -13,6 +13,7 @@ import gleam/result
 import project/package
 import project/project
 import project/project_error
+import tools/lsp/missing_import
 
 pub fn workspace(path: String) -> Result(String, Nil) {
   project.find_root(filepath.directory_name(path))
@@ -42,6 +43,10 @@ pub fn diagnostics(root: String, sources: List(#(String, String))) -> String {
           project_error.to_diagnostic(error),
         ]
       }
+  }
+  let diagnostics = case report {
+    Ok(checked) -> missing_import.add_suggestions(checked, diagnostics)
+    Error(_) -> diagnostics
   }
   json.render(diagnostics, diagnostic.Quiet)
 }
