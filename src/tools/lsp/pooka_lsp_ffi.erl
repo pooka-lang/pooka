@@ -195,7 +195,7 @@ dispatch(#{<<"method">> := <<"initialize">>, <<"id">> := Id}=Request, starting, 
     reply(Id,#{capabilities => #{positionEncoding => <<"utf-16">>,
         documentFormattingProvider => true, documentSymbolProvider => true, definitionProvider => true, typeDefinitionProvider => true, hoverProvider => true, completionProvider => #{triggerCharacters => [<<".">>]},
         signatureHelpProvider => #{triggerCharacters => [<<"(">>,<<",">>]},
-        codeActionProvider => #{codeActionKinds => [<<"quickfix">>, <<"refactor.rewrite">>]},
+        codeActionProvider => #{codeActionKinds => [<<"quickfix">>, <<"source.organizeImports">>, <<"refactor.rewrite">>]},
         semanticTokensProvider => #{full => true,
             legend => #{tokenTypes => 'tools@lsp@semantic':legend(),
                         tokenModifiers => [<<"declaration">>,<<"readonly">>]}},
@@ -340,7 +340,7 @@ dispatch(#{<<"method">> := <<"textDocument/codeAction">>, <<"id">> := Id,
            <<"params">> := #{<<"textDocument">> := #{<<"uri">> := Uri},
                             <<"range">> := Range, <<"context">> := Context}},
          running, Docs, R, T, Analyzer) ->
-    reply(Id,quick_fixes(Uri,Range,Context,R) ++ constructor_action(Uri,Range,Context,Docs)),
+    reply(Id,quick_fixes(Uri,Range,Context,R) ++ organize_imports(Uri,Context,Docs) ++ constructor_action(Uri,Range,Context,Docs)),
     loop(running,Docs,R,T,Analyzer);
 dispatch(#{<<"method">> := <<"textDocument/formatting">>, <<"id">> := Id,
            <<"params">> := #{<<"textDocument">> := #{<<"uri">> := Uri}}}, running, Docs, R, T, Analyzer) ->
@@ -464,6 +464,23 @@ quick_fixes(Uri,Range,Context,Revision) ->
         _ -> []
     end.
 
+organize_imports(Uri,Context,Docs) ->
+    Kind = <<"source.organizeImports">>,
+    Kinds = maps:get(<<"only">>,Context,[Kind]),
+    Allowed = lists:member(<<"source">>,Kinds) orelse lists:member(Kind,Kinds),
+    case {get(lsp_versioned_edits),Allowed,maps:find(Uri,Docs)} of
+        {true,true,{ok,{Path,Version,Source}}} ->
+            case 'tools@lsp@organize_imports':edit(Path,Source) of
+                {ok,{Start,End,Text}} ->
+                    [#{title => <<"Organize imports">>,kind => Kind,
+                       edit => #{documentChanges => [
+                           #{textDocument => #{uri => Uri,version => Version},
+                             edits => [#{range => offset_range(Start,End,Source),newText => Text}]}
+                       ]}}];
+                {error,nil} -> []
+            end;
+        _ -> []
+    end.
 constructor_action(Uri,#{<<"start">> := Position},Context,Docs) ->
     Kinds = maps:get(<<"only">>,Context,[<<"refactor.rewrite">>]),
     Allowed = lists:member(<<"refactor">>,Kinds) orelse lists:member(<<"refactor.rewrite">>,Kinds),

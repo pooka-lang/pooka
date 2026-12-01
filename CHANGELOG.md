@@ -4,6 +4,7 @@
 
 ### LSP
 
+- Organize imports in the active file, sorting modules and removing identical imports.
 - Generate an explicit constructor from the uninitialized fields of a class in the active file.
 
 - Show incoming and outgoing calls for resolved functions and methods (#110).
