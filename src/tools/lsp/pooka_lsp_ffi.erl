@@ -3,6 +3,7 @@
 %% LSP's lengths count bytes, even when a JSON string contains Unicode.
 %% https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/
 -module(pooka_lsp_ffi).
+-include_lib("kernel/include/file.hrl").
 -export([serve/0,navigation_cache/2]).
 
 serve() ->
@@ -51,8 +52,18 @@ loop(Stage,Docs,Revision,Timer,Analyzer) ->
         {message,_} ->
             error_response(null,-32600,<<"Invalid request">>),
             loop(Stage,Docs,Revision,Timer,Analyzer);
+        poll_dependencies when Stage =:= running ->
+            erlang:send_after(1250,self(),poll_dependencies),
+            Snapshot = dependency_snapshot(Docs),
+            case put(lsp_dependency_snapshot,Snapshot) of
+                undefined -> loop(running,Docs,Revision,Timer,Analyzer);
+                Snapshot -> loop(running,Docs,Revision,Timer,Analyzer);
+                _ -> changed(Docs,Revision,Timer,Analyzer)
+            end;
+        poll_dependencies -> loop(Stage,Docs,Revision,Timer,Analyzer);
         {analyze,Revision} when Stage =:= running ->
             {Worker,_,_} = Analyzer,
+            put(lsp_dependency_snapshot,dependency_snapshot(Docs)),
             Worker ! {analyze,Revision,Docs},
             loop(Stage,Docs,Revision,undefined,Analyzer);
         {checked,Revision,Results} when Stage =:= running ->
@@ -190,6 +201,7 @@ headers(Length) ->
     end.
 
 dispatch(#{<<"method">> := <<"initialize">>, <<"id">> := Id}=Request, starting, Docs, R, T, {Worker,Navigator,_}) ->
+    erlang:send_after(1250,self(),poll_dependencies),
     put(lsp_versioned_edits,supports_versioned_edits(Request)),
     put(lsp_workspace_roots,workspace_roots(Request)),
     reply(Id,#{capabilities => #{positionEncoding => <<"utf-16">>,
@@ -534,6 +546,21 @@ register_file_watch() ->
            params => #{registrations => [#{id => <<"pooka-watch-files">>,
                method => <<"workspace/didChangeWatchedFiles">>,
                registerOptions => #{watchers => Watchers}}]}}).
+
+%% Editors can ignore build/ altogether. A small dependency-only snapshot
+%% refreshes open buffers after an external download without reading sources.
+dependency_snapshot(Docs) ->
+    Directories = lists:usort([filename:dirname(Path) || {Path,_,_} <- maps:values(Docs)]),
+    Roots = lists:usort([Root || Directory <- Directories,
+        {ok,Root} <- ['tools@lsp@analysis':workspace(filename:join(Directory,<<"editor.pooka">>))]]),
+    [{Root,[dependency_stamp(filename:join(Root,Relative)) ||
+             Relative <- [<<"pooka.toml">>,<<"pooka.lock">>,<<"build/packages">>]]} || Root <- Roots].
+
+dependency_stamp(Path) ->
+    case file:read_file_info(Path,[{time,posix}]) of
+        {ok,#file_info{size=Size,mtime=Modified,ctime=Changed}} -> {Size,Modified,Changed};
+        {error,Reason} -> Reason
+    end.
 
 changed(Docs,R,Timer,Analyzer) ->
     case Timer of undefined -> ok; _ -> erlang:cancel_timer(Timer) end,

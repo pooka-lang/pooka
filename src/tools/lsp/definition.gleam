@@ -108,7 +108,7 @@ pub fn hover(
       _ -> ""
     }
     <> ": "
-    <> monotype.to_string(type_)
+    <> check.display_text(checked, monotype.to_string(type_))
     <> "\n```"
   Ok(case docs {
     [] -> signature
