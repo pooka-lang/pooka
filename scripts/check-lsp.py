@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory(prefix="pooka lsp ") as directory:
         send("textDocument/didOpen", {"textDocument": {"uri": other_uri, "text": original, "version": 1}})
         reports = [events.get(timeout=15)["params"] for _ in range(2)]
         by_uri = {document["uri"]: document["diagnostics"] for document in reports}
-        assert any("pooka deps download" in d["message"] for d in by_uri[other_uri]), by_uri
+        assert by_uri[other_uri] == [], by_uri
         assert any(d["data"]["code"] == "analysis.duplicate_declaration" for d in by_uri[uri]), by_uri
         manifest.write_text(clean_manifest)
         send("workspace/didChangeWatchedFiles", {"changes": [{"uri": manifest.as_uri(), "type": 2}]})
@@ -840,6 +840,45 @@ with tempfile.TemporaryDirectory(prefix="pooka lsp ") as directory:
         assert events.get(timeout=10)["params"]["uri"] == spec_uri
         assert events.get(timeout=15)["params"]["uri"] == uri
         send("textDocument/didClose", {"textDocument": {"uri": uri}})
+        assert events.get(timeout=10)["params"]["diagnostics"] == []
+        # Reproduce an editor that never forwards changes from dependency
+        # installs. Keep the same buffer and version open throughout.
+        dependency_root = Path(directory) / "dependency-refresh"
+        (dependency_root / "src").mkdir(parents=True)
+        (dependency_root / "pooka.toml").write_text(
+            'name = "refresh"\nversion = "1.0.0"\n[dependencies]\nhelper = { path = "../helper" }\n'
+        )
+        refresh_source = dependency_root / "src/main.pooka"
+        refresh_text = "module main\nmain() { helper.answer() }\n"
+        refresh_source.write_text(refresh_text)
+        refresh_uri = refresh_source.as_uri()
+        send("textDocument/didOpen", {
+            "textDocument": {"uri": refresh_uri, "text": refresh_text, "version": 1},
+        })
+        report = events.get(timeout=15)["params"]
+        assert report["uri"] == refresh_uri and report["diagnostics"], report
+        helper = Path(directory) / "helper"
+        (helper / "src").mkdir(parents=True)
+        (helper / "pooka.toml").write_text('name = "helper"\nversion = "1.0.0"\n')
+        (helper / "src/helper.pooka").write_text("module helper\nanswer() { 1 }\n")
+        subprocess.run([binary, "deps", "download"], cwd=dependency_root,
+                       check=True, capture_output=True, timeout=15)
+        report = events.get(timeout=15)["params"]
+        assert report["uri"] == refresh_uri and report["version"] == 1, report
+        position = {"line": 1, "character": 9}
+        send("textDocument/codeAction", {
+            "textDocument": {"uri": refresh_uri},
+            "range": {"start": position, "end": position},
+            "context": {"diagnostics": report["diagnostics"], "only": ["quickfix"]},
+        }, 84)
+        actions = events.get(timeout=15)
+        assert actions["id"] == 84, actions
+        imports = [action for action in actions["result"] if action["title"] == "Add import helper"]
+        assert len(imports) == 1, actions
+        edit, = imports[0]["edit"]["documentChanges"]
+        assert edit["textDocument"] == {"uri": refresh_uri, "version": 1}, edit
+        assert edit["edits"][0]["newText"] == "import helper\n", edit
+        send("textDocument/didClose", {"textDocument": {"uri": refresh_uri}})
         assert events.get(timeout=10)["params"]["diagnostics"] == []
         send("shutdown", request=3)
         assert events.get(timeout=10)["result"] is None

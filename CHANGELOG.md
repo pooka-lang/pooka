@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### LSP
+
+- Check new project files before dependency downloads and refresh open buffers when dependencies become available.
+- Suggest the module that exports the member used in a qualified call such as `string.split`, including modules from direct dependencies.
+- Offer a plain module import when a selective import already binds its name, preserving other uses of the selective import.
+- Show public module paths in hover types.
+
 ## 0.5.0 - 2026-12-01
 
 ### LSP

@@ -424,7 +424,8 @@ pub fn display_diagnostics(
   })
 }
 
-fn display_text(report: Report, text: String) -> String {
+/// Render dependency module identities using their public import paths.
+pub fn display_text(report: Report, text: String) -> String {
   list.fold(report.packages, text, fn(text, owner) {
     string.replace(text, "$package/" <> owner.name <> "/", "")
   })
