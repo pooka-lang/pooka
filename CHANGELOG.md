@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Performance
+
+- Reuse generated forms for unchanged modules during incremental builds (#137).
+
 ### LSP
 
 - Check new project files before dependency downloads and refresh open buffers when dependencies become available.
