@@ -421,6 +421,28 @@ pub fn successful_stamps_are_reused_across_fresh_cli_processes_test() {
   assert simplifile.read_bits(cache) == Ok(before)
 }
 
+pub fn compact_build_report_keeps_cached_command_metadata_test() {
+  use directory <- support.with_directory("incremental_compact_report")
+  setup(directory)
+  support.write(
+    directory <> "/src/tool.pooka",
+    "module tool\nvalue() { 19 }\nmain() { echo { value() } }\n",
+  )
+  support.write(
+    directory <> "/test/main.spec.pooka",
+    "module main_test\ntest \"a test\" { assert 1 == 1 }\n",
+  )
+  let assert Ok(first) = build.build(directory)
+  let assert Ok(cached) = build.build(directory)
+  assert cached.reused
+  assert cached.tests == first.tests
+  assert list.all(cached.checked.files, fn(file) { file.lexed.tokens == [] })
+  let outcome =
+    support.cli_main(["run", "-m", "tool"], command.plain(directory))
+  assert outcome.status == 0
+  assert outcome.stdout == "19\n"
+}
+
 import birdie
 import gleam/bool
 import gleam/int

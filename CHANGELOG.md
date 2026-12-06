@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Store a smaller build report after compiling, keeping diagnostics and command metadata (#139).
 - Reuse generated forms for unchanged modules during incremental builds (#137).
 
 ### LSP
