@@ -19,10 +19,14 @@ import builder/native
 import builder/nif
 import builder/runtime
 import builder/stamp
+import compiler/analysis/resolve
 import compiler/codegen/beam
 import compiler/codegen/erlang
 import compiler/codegen/forms
 import compiler/compiler
+import compiler/lexer/lexer
+import compiler/parser/ast
+import compiler/parser/parser
 import compiler/typesystem/module_infer
 import compiler/typesystem/monotype
 import compiler/typesystem/typed_ast
@@ -45,6 +49,7 @@ import utilities/location.{type Span}
 
 pub type Report {
   Report(
+    // Keep command metadata and diagnostic source text in every build report.
     checked: check.Report,
     diagnostics: List(Diagnostic),
     directory: String,
@@ -259,6 +264,7 @@ fn build_cached(
         include_root,
       ))
 
+      let report = cache_view(report)
       case snapshot {
         Ok(before) ->
           case stamp.snapshot(graph, layout.mode_name(mode)) {
@@ -272,6 +278,54 @@ fn build_cached(
       }
     }
   }
+}
+
+/// Keep the subset consumed by commands after a successful build: diagnostic
+/// source and spans, entry-point signatures, module names, external targets,
+/// and resolved publication warnings. Inference has its own cache.
+fn cache_view(report: Report) -> Report {
+  let files =
+    list.map(report.checked.files, fn(file) {
+      let syntax = file.parsed.module
+      let declarations =
+        list.filter_map(syntax.declarations, fn(declaration) {
+          case declaration {
+            ast.FunctionDeclaration(function)
+              if function.name.name == "main" && function.parameters == []
+            ->
+              Ok(ast.FunctionDeclaration(
+                ast.Function(
+                  ..function,
+                  documentation: [],
+                  return_type: None,
+                  body: ast.Block([], function.body.span),
+                ),
+              ))
+            ast.ExternalDeclaration(external) ->
+              Ok(ast.ExternalDeclaration(
+                ast.External(..external, documentation: [], functions: []),
+              ))
+            _ -> Error(Nil)
+          }
+        })
+      let uses =
+        list.filter(file.uses, fn(value) {
+          case value.reference {
+            resolve.BuiltinReference("echo", _) -> True
+            _ -> False
+          }
+        })
+      compiler.Checked(
+        ..file,
+        lexed: lexer.Lexed([], []),
+        parsed: parser.Output(
+          ast.Module([], syntax.header, [], declarations),
+          [],
+        ),
+        uses:,
+      )
+    })
+  Report(..report, checked: check.Report(..report.checked, files:))
 }
 
 @external(erlang, "pooka_incremental_ffi", "read_report")
