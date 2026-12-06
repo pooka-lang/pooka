@@ -525,3 +525,27 @@ pub fn test_helpers_cannot_replace_a_production_foreign_module_path_test() {
   assert outcome.status == 1
   assert string.contains(outcome.stderr, "share the same module path")
 }
+
+pub fn changing_an_imported_foreign_target_regenerates_the_caller_test() {
+  use directory <- support.with_directory("ffi_target_change")
+  project(
+    directory,
+    "import native.{Lists}\nmain() { echo { Lists.reverse([1, 2]) } }",
+  )
+  let source = directory <> "/src/native.pooka"
+  support.write(
+    source,
+    "module native\nexternal Lists from erlang \"lists\" { reverse(items: List(a)) -> List(a) }\n",
+  )
+  assert run(directory).stdout == "[2, 1]\n"
+
+  support.write(
+    directory <> "/ffi/identity_lists.erl",
+    "-module(identity_lists).\n-export([reverse/1]).\nreverse(Items) -> Items.\n",
+  )
+  support.write(
+    source,
+    "module native\nexternal Lists from erlang \"identity_lists\" { reverse(items: List(a)) -> List(a) }\n",
+  )
+  assert run(directory).stdout == "[1, 2]\n"
+}

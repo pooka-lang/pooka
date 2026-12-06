@@ -1201,3 +1201,19 @@ pub fn expression_types(state: State, path: String) -> List(#(Int, Int, Type)) {
     }
   })
 }
+
+/// Ordinary modules emit from resolved expression types. Nominal codegen
+/// also inspects the full registry, so leave those modules on the forms cache.
+pub fn codegen_expressions(
+  state: State,
+  path: String,
+) -> Result(List(#(Int, Int, Type)), Nil) {
+  case
+    dict.size(state.classes) == 0
+    && dict.size(state.interfaces) == 0
+    && dict.size(state.enums) == 0
+  {
+    True -> Ok(expression_types(state, path))
+    False -> Error(Nil)
+  }
+}

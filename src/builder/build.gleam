@@ -22,11 +22,14 @@ import builder/stamp
 import compiler/codegen/beam
 import compiler/codegen/erlang
 import compiler/codegen/forms
+import compiler/compiler
+import compiler/typesystem/module_infer
 import compiler/typesystem/monotype
 import compiler/typesystem/typed_ast
+import compiler/typesystem/unify
 import diagnostics/diagnostic.{type Diagnostic}
 import filepath
-import gleam/dict
+import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
@@ -78,6 +81,8 @@ type Artifact {
     binary: BitArray,
     compiled: Bool,
     tests: List(Test),
+    codegen_key: Option(BitArray),
+    generated: Bool,
   )
 }
 
@@ -90,7 +95,9 @@ type PendingArtifact {
     abstract: BitArray,
     path: String,
     layout: layout.Layout,
+    codegen_key: Option(BitArray),
   )
+  ReusedArtifact(Artifact)
 }
 
 /// Build the current development project and its dependencies through the shared
@@ -336,105 +343,102 @@ fn compile_project(
     True -> inferred.modules
     False -> production
   }
+  let sources =
+    checked.files
+    |> list.map(fn(file) { #(file.path, file) })
+    |> dict.from_list
   use pending <- result.try(
     list.try_map(targets, fn(module) {
       use file <- result.try(
-        list.find(checked.files, fn(file) { file.path == module.path })
+        dict.get(sources, module.path)
         |> result.map_error(fn(_) {
           failure(checked, module.path, "missing checked source")
         }),
       )
-      use typed <- result.try(
-        typed_ast.checked(file.parsed.module, module.inferred, module.path)
-        |> result.map_error(Failure(Ok(checked), _)),
-      )
-      use generated <- result.try(
-        case include_tests {
-          False ->
-            erlang.generate(
-              typed,
-              checked.project.name,
-              module.identity,
-              available,
-            )
-          True ->
-            erlang.generate_tests(
-              typed,
-              checked.project.name,
-              case string.starts_with(module.path, "src/") {
-                True -> module.identity
-                False -> "$test/" <> module.identity
-              },
-              available,
-            )
-        }
-        |> result.map_error(fn(error) {
-          Failure(Ok(checked), [
-            diagnostic.error(
-              "codegen.unsupported",
-              "unsupported code generation",
-            )
-            |> diagnostic.primary(
-              location.new(module.path, error.span),
-              error.feature,
-            )
-            |> diagnostic.conclusion(
-              "This construct is not supported by the executable core yet.",
-            ),
-          ])
-        }),
-      )
-      let generated =
-        erlang.Output(
-          ..generated,
-          forms: runtime.scope(
-            generated.forms,
-            package.module_owner(module.identity, checked.project.name).0,
-          ),
-        )
-      let abstract = beam.abstract_forms(generated.forms)
-      Ok(PendingArtifact(
-        generated,
-        abstract,
-        module.path,
-        layout.erlang(
-          checked.project.root,
-          package.module_owner(module.identity, checked.project.name).0,
-          mode,
-        ),
-      ))
+      let identity = case string.starts_with(module.path, "src/") {
+        True -> module.identity
+        False -> "$test/" <> module.identity
+      }
+      let namespace = checked.project.name
+      let owner = package.module_owner(module.identity, namespace).0
+      let target = layout.erlang(checked.project.root, owner, mode)
+      let name = erlang.module_name(namespace, identity)
+      let key = case
+        unify.codegen_expressions(module.inferred.state, module.path)
+      {
+        Error(Nil) -> None
+        Ok(expressions) ->
+          Some(
+            codegen_key(#(
+              fingerprint,
+              namespace,
+              identity,
+              module.path,
+              include_tests,
+              file.source,
+              module.inferred.functions,
+              module.inferred.externals,
+              expressions,
+              erlang.import_codegen_inputs(file.parsed.module, available),
+            )),
+          )
+      }
+      let cached = case reuse, key {
+        True, Some(key) -> cached_artifact(target, name, key)
+        _, _ -> Error(Nil)
+      }
+      case cached {
+        Ok(artifact) -> Ok(ReusedArtifact(artifact))
+        Error(Nil) ->
+          generate_artifact(
+            checked,
+            file,
+            module,
+            available,
+            identity,
+            target,
+            key,
+            include_tests,
+          )
+      }
     }),
   )
   use artifacts <- result.try(
     pending
     |> list.map(fn(job) {
       fn() {
-        compile_module(
-          job.layout,
-          job.generated.name,
-          job.generated.forms,
-          job.abstract,
-          reuse,
-        )
-        |> result.map(fn(pair) {
-          Artifact(
-            job.generated.name,
-            job.abstract,
-            pair.0,
-            pair.1,
-            list.map(job.generated.tests, fn(test_case) {
-              Test(
-                job.generated.name,
-                test_case.name,
-                test_case.description,
-                job.path,
-                test_case.span,
-                test_case.skipped,
+        case job {
+          ReusedArtifact(artifact) -> Ok(artifact)
+          PendingArtifact(generated, abstract, path, target, key) ->
+            compile_module(
+              target,
+              generated.name,
+              generated.forms,
+              abstract,
+              reuse,
+            )
+            |> result.map(fn(pair) {
+              Artifact(
+                generated.name,
+                abstract,
+                pair.0,
+                pair.1,
+                list.map(generated.tests, fn(test_case) {
+                  Test(
+                    generated.name,
+                    test_case.name,
+                    test_case.description,
+                    path,
+                    test_case.span,
+                    test_case.skipped,
+                  )
+                }),
+                key,
+                True,
               )
-            }),
-          )
-        })
-        |> result.map_error(fn(detail) { #(job.path, detail) })
+            })
+            |> result.map_error(fn(detail) { #(path, detail) })
+        }
       }
     })
     |> beam.compile_jobs
@@ -604,21 +608,35 @@ fn compile_project(
       })
       use Nil <- result.try(
         list.try_each(selected, fn(artifact) {
-          use Nil <- result.try(write_bits(
-            local,
-            layout.beam(paths, artifact.name),
-            artifact.binary,
-          ))
-          use Nil <- result.try(write_bits(
-            local,
-            layout.abstract_forms(paths, artifact.name),
-            artifact.abstract,
-          ))
-          write_bits(
-            local,
-            beam_hash_path(paths, artifact.name),
-            stamp.digest(artifact.binary),
-          )
+          case artifact.generated {
+            False -> Ok(Nil)
+            True -> {
+              use Nil <- result.try(write_bits(
+                local,
+                layout.beam(paths, artifact.name),
+                artifact.binary,
+              ))
+              use Nil <- result.try(write_bits(
+                local,
+                layout.abstract_forms(paths, artifact.name),
+                artifact.abstract,
+              ))
+              use Nil <- result.try(write_bits(
+                local,
+                beam_hash_path(paths, artifact.name),
+                stamp.digest(artifact.binary),
+              ))
+              case artifact.codegen_key {
+                Some(key) ->
+                  save_codegen(codegen_path(paths, artifact.name), key, #(
+                    stamp.digest(artifact.abstract),
+                    artifact.tests,
+                  ))
+                None -> Nil
+              }
+              Ok(Nil)
+            }
+          }
         }),
       )
       use Nil <- result.try(case dict.get(runtimes, local.project.name) {
@@ -686,7 +704,7 @@ fn compile_project(
       use Nil <- result.try(prune(local, paths.artifacts, [".erl"], []))
       use Nil <- result.try(prune(local, paths.ebin, [".erl"], []))
       use Nil <- result.try(
-        prune(local, paths.artifacts, [".abstr", ".beam.hash"], [
+        prune(local, paths.artifacts, [".abstr", ".beam.hash", ".codegen"], [
           runtime.name(local.project.name),
           ..own_names
         ]),
@@ -794,6 +812,95 @@ fn compile_project(
       }
     }),
   ))
+}
+
+fn generate_artifact(
+  checked: check.Report,
+  file: compiler.Checked,
+  module: infer.TypedModule,
+  available: Dict(String, module_infer.Module),
+  identity: String,
+  target: layout.Layout,
+  key: Option(BitArray),
+  include_tests: Bool,
+) -> Result(PendingArtifact, Failure) {
+  use typed <- result.try(
+    typed_ast.checked(file.parsed.module, module.inferred, module.path)
+    |> result.map_error(Failure(Ok(checked), _)),
+  )
+  let namespace = checked.project.name
+  use generated <- result.try(
+    case include_tests {
+      False -> erlang.generate(typed, namespace, identity, available)
+      True -> erlang.generate_tests(typed, namespace, identity, available)
+    }
+    |> result.map_error(fn(error) {
+      Failure(Ok(checked), [
+        diagnostic.error("codegen.unsupported", "unsupported code generation")
+        |> diagnostic.primary(
+          location.new(module.path, error.span),
+          error.feature,
+        )
+        |> diagnostic.conclusion(
+          "This construct is not supported by the executable core yet.",
+        ),
+      ])
+    }),
+  )
+  let generated =
+    erlang.Output(
+      ..generated,
+      forms: runtime.scope(
+        generated.forms,
+        package.module_owner(module.identity, namespace).0,
+      ),
+    )
+  Ok(PendingArtifact(
+    generated,
+    beam.abstract_forms(generated.forms),
+    module.path,
+    target,
+    key,
+  ))
+}
+
+@external(erlang, "pooka_incremental_ffi", "digest")
+fn codegen_key(inputs: a) -> BitArray
+
+@external(erlang, "pooka_incremental_ffi", "load_codegen")
+fn load_codegen(
+  path: String,
+  key: BitArray,
+) -> Result(#(BitArray, List(Test)), Nil)
+
+@external(erlang, "pooka_incremental_ffi", "save_codegen")
+fn save_codegen(
+  path: String,
+  key: BitArray,
+  data: #(BitArray, List(Test)),
+) -> Nil
+
+fn codegen_path(paths: layout.Layout, name: String) -> String {
+  filepath.join(paths.artifacts, name <> ".codegen")
+}
+
+fn cached_artifact(
+  paths: layout.Layout,
+  name: String,
+  key: BitArray,
+) -> Result(Artifact, Nil) {
+  use metadata <- result.try(load_codegen(codegen_path(paths, name), key))
+  use abstract <- result.try(
+    simplifile.read_bits(layout.abstract_forms(paths, name))
+    |> result.map_error(fn(_) { Nil }),
+  )
+  case stamp.digest(abstract) == metadata.0 {
+    False -> Error(Nil)
+    True -> {
+      use binary <- result.try(read_cached_beam(paths, name))
+      Ok(Artifact(name, abstract, binary, False, metadata.1, None, False))
+    }
+  }
 }
 
 @external(erlang, "pooka_incremental_ffi", "foreign")

@@ -10,7 +10,7 @@
 %%% ```
 
 -module(pooka_incremental_ffi).
--export([snapshot/2, read_report/3, write_report/4, foreign/3, native/6, digest/1, enclosing_archive/1, fingerprinted_environment/2]).
+-export([snapshot/2, read_report/3, write_report/4, foreign/3, native/6, digest/1, load_codegen/2, save_codegen/3, enclosing_archive/1, fingerprinted_environment/2]).
 -include_lib("kernel/include/file.hrl").
 
 %% Hash the package inputs used to decide whether its prior build can be reused.
@@ -452,7 +452,7 @@ output(Packages) ->
 artifact_tree(Directory) ->
     case file:list_dir(Directory) of
         %% Report caches describe outputs; they are not outputs themselves.
-        {ok,Names} -> lists:append([tree(filename:join(Directory,N)) || N <- lists:sort(Names),N =/= "build.cache",N =/= "entry.cache"]);
+        {ok,Names} -> lists:append([tree(filename:join(Directory,N)) || N <- lists:sort(Names),N =/= "build.cache",N =/= "entry.cache",filename:extension(N) =/= ".codegen"]);
         {error,enoent} -> tree(Directory);
         _ -> erlang:error(unreadable_artifacts)
     end.
@@ -647,6 +647,11 @@ save_package(Path,Key,Value) -> write_cache(chars(Path),Key,Value).
 
 
 
+
+load_codegen(Path, Key) -> read_cache(chars(Path), Key).
+save_codegen(Path, Key, Metadata) ->
+    _ = write_cache(chars(Path), Key, Metadata),
+    nil.
 
 read_cache(Path,Key) ->
     try

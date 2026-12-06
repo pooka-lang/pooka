@@ -87,13 +87,20 @@ pub fn cache_rebuilds_only_changed_module_forms_test() {
     directory <> "/src/main.pooka",
     "module main\nimport helper\nmain() { echo { helper.value() } }",
   )
-  let assert Ok(_) = build.build(directory)
+  support.write(
+    directory <> "/test/main.spec.pooka",
+    "module main_test\nimport helper\ntest \"leaf gives a value\" { assert helper.value() > 0 }\n",
+  )
+  let assert Ok(first) = build.build(directory)
+  let assert [_] = first.tests
+
   support.write(
     directory <> "/src/helper.pooka",
     "module helper\nvalue() { 2 }",
   )
   let assert Ok(second) = build.build(directory)
   assert second.compiled == ["pooka@app@helper"]
+  assert second.tests == first.tests
   assert support.execute(second.directory, "pooka@app@main", []) == Ok("2\n")
 
   support.write(

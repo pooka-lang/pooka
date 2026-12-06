@@ -116,6 +116,58 @@ pub fn generate_tests(
   generate_internal(module, namespace, identity, available, True)
 }
 
+pub type ImportedCodegen {
+  ImportedCodegen(
+    functions: List(#(String, Int)),
+    constructors: List(#(String, Int)),
+    externals: List(module_infer.Namespace),
+  )
+}
+
+/// The imported declarations that affect emitted call references.
+pub fn import_codegen_inputs(
+  syntax: ast.Module,
+  available: Dict(String, module_infer.Module),
+) -> Dict(String, ImportedCodegen) {
+  list.fold(syntax.imports, dict.new(), fn(imports, imported) {
+    let identity = string.join(imported.module.segments, "/")
+    case dict.get(available, identity) {
+      Error(Nil) -> imports
+      Ok(target) -> {
+        let functions =
+          list.filter_map(target.functions, fn(value) {
+            case value.type_, string.starts_with(value.name.name, "_") {
+              monotype.FunctionType(parameters, _), False ->
+                Ok(#(value.name.name, list.length(parameters)))
+              _, _ -> Error(Nil)
+            }
+          })
+        let constructors =
+          unify.classes_in(target.state, identity)
+          |> list.filter(fn(class) {
+            !string.starts_with(class.source.name.name, "_")
+          })
+          |> list.map(fn(class) {
+            let arity = case unify.apply(class.constructor, target.state) {
+              monotype.FunctionType(args, _) -> list.length(args)
+              _ -> 0
+            }
+            #(class.source.name.name, arity)
+          })
+        let externals =
+          list.filter(target.externals, fn(namespace) {
+            !string.starts_with(namespace.name.name, "_")
+          })
+        dict.insert(
+          imports,
+          identity,
+          ImportedCodegen(functions, constructors, externals),
+        )
+      }
+    }
+  })
+}
+
 /// Assemble module attributes, namespace references, functions and nominal
 /// dispatchers. Keep test selection at this outer boundary.
 ///
@@ -163,60 +215,27 @@ fn generate_internal(
         }
       },
     )
+  let imported_codegen = import_codegen_inputs(syntax, available)
   let #(functions, modules) =
     list.fold(syntax.imports, #(functions, dict.new()), fn(acc, imported) {
       let identity = string.join(imported.module.segments, "/")
-      let exports = case dict.get(available, identity) {
-        Error(Nil) -> dict.new()
-        Ok(target) ->
-          list.fold(target.functions, dict.new(), fn(found, value) {
-            case value.type_, string.starts_with(value.name.name, "_") {
-              monotype.FunctionType(parameters, _), False ->
-                dict.insert(
-                  found,
-                  value.name.name,
-                  Remote(
-                    module_name(namespace, identity),
-                    value.name.name,
-                    list.length(parameters),
-                  ),
-                )
-              _, _ -> found
-            }
-          })
-      }
+      let target =
+        dict.get(imported_codegen, identity)
+        |> result.unwrap(ImportedCodegen([], [], []))
+      let remote = module_name(namespace, identity)
+      let exports =
+        list.fold(target.functions, dict.new(), fn(found, function) {
+          dict.insert(found, function.0, Remote(remote, function.0, function.1))
+        })
       let alias = case imported.alias {
         Some(alias) -> alias.name
         None -> list.last(imported.module.segments) |> result.unwrap(identity)
       }
-
-      let exports = case dict.get(available, identity) {
-        Error(Nil) -> exports
-        Ok(target) ->
-          list.fold(
-            unify.classes_in(target.state, identity),
-            exports,
-            fn(exports, class) {
-              let arity = case unify.apply(class.constructor, target.state) {
-                monotype.FunctionType(args, _) -> list.length(args)
-                _ -> 0
-              }
-              case string.starts_with(class.source.name.name, "_") {
-                True -> exports
-                False ->
-                  dict.insert(
-                    exports,
-                    class.source.name.name,
-                    Remote(
-                      module_name(namespace, identity),
-                      nominal.function_name(class.source.name.name, "new"),
-                      arity,
-                    ),
-                  )
-              }
-            },
-          )
-      }
+      let exports =
+        list.fold(target.constructors, exports, fn(found, constructor) {
+          let name = nominal.function_name(constructor.0, "new")
+          dict.insert(found, constructor.0, Remote(remote, name, constructor.1))
+        })
       let functions =
         list.fold(imported.items, acc.0, fn(found, item) {
           case dict.get(exports, item.name.name) {
@@ -232,16 +251,9 @@ fn generate_internal(
               )
           }
         })
-      let namespaces = case dict.get(available, identity) {
-        Ok(target) ->
-          list.filter(target.externals, fn(namespace) {
-            !string.starts_with(namespace.name.name, "_")
-          })
-        Error(Nil) -> []
-      }
       let modules =
         list.fold(
-          namespaces,
+          target.externals,
           dict.insert(acc.1, alias, exports),
           fn(found, namespace) {
             let references = namespace_references(namespace)
