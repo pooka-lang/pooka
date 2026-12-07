@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Skip type-environment scans when inferred function types contain no free variables (#141).
 - Store a smaller build report after compiling, keeping diagnostics and command metadata (#139).
 - Reuse generated forms for unchanged modules during incremental builds (#137).
 

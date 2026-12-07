@@ -43,15 +43,21 @@ pub fn generalize(
   state: State,
 ) -> Scheme {
   let body = unify.apply(body, state)
-  let environment_variables =
-    list.fold(environment, set.new(), fn(found, value) {
-      set.union(found, free_variables(value, state))
-    })
-  let quantified =
-    set.difference(monotype.variables(body), environment_variables)
-    |> set.to_list
-    |> list.sort(int.compare)
-  Scheme(quantified, body)
+  let variables = monotype.variables(body)
+  case set.size(variables) {
+    0 -> monomorphic(body)
+    _ -> {
+      let environment_variables =
+        list.fold(environment, set.new(), fn(found, value) {
+          set.union(found, free_variables(value, state))
+        })
+      let quantified =
+        set.difference(variables, environment_variables)
+        |> set.to_list
+        |> list.sort(int.compare)
+      Scheme(quantified, body)
+    }
+  }
 }
 
 /// Subtract the scheme's quantified IDs from the variables still visible after
