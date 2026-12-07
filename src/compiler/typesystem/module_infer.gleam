@@ -544,15 +544,19 @@ fn infer_group_from(
       ))
     }),
   )
-  let environment_schemes = infer.environment_schemes(progress.environment)
-  let environment_variables =
-    list.fold(environment_schemes, set.new(), fn(found, value) {
-      set.union(found, scheme.free_variables(value, state))
-    })
   let group_variables =
     dict.values(reports)
     |> list.fold(set.new(), fn(found, value) {
       set.union(found, monotype.variables(unify.apply(value, state)))
+    })
+  // Closed results cannot capture variables from an earlier declaration.
+  let environment_schemes = case set.size(group_variables) {
+    0 -> []
+    _ -> infer.environment_schemes(progress.environment)
+  }
+  let environment_variables =
+    list.fold(environment_schemes, set.new(), fn(found, value) {
+      set.union(found, scheme.free_variables(value, state))
     })
   let #(state, primitive_errors) =
     unify.settle_primitives(
