@@ -438,7 +438,7 @@ write_report(Path,Key,Packages,Report) ->
 output(Packages) ->
     lists:append([lists:append([tree(filename:join(chars(P),D)) || D <- ["ebin","include","priv","native"]]) ++
                   artifact_tree(filename:join(chars(P),"_pooka_artefacts")) || P <- Packages]) ++
-    module_inputs(lists:append([[{<<>>,read_required(F)} || F <- filelib:wildcard(filename:join([chars(P),"ebin","*.beam"]))] || P <- Packages])) ++
+    module_inputs(lists:flatmap(fun foreign_output_beams/1,Packages)) ++
     case Packages of
         [P|_] ->
             Target = filename:dirname(chars(P)),
@@ -446,6 +446,19 @@ output(Packages) ->
             tree(filename:join(filename:dirname(filename:dirname(Target)),"erlang"));
         [] -> []
     end.
+
+%% Generated modules have only the source file locations already covered by
+%% the project snapshot. Native modules may refer to other files.
+foreign_output_beams(Package) ->
+    Root = chars(Package),
+    Manifest = filename:join([Root,"_pooka_artefacts","modules"]),
+    Generated = case file:read_file(Manifest) of
+        {ok,Names} -> sets:from_list(binary:split(Names,<<"\n">>,[global]),[{version,2}]);
+        _ -> sets:new([{version,2}])
+    end,
+    [{<<>>,read_required(File)} ||
+        File <- filelib:wildcard(filename:join([Root,"ebin","*.beam"])),
+        not sets:is_element(unicode:characters_to_binary(filename:basename(File,".beam")),Generated)].
 
 %% Describe generated artifacts used by output validation without treating their timestamps
 %% as source truth.
