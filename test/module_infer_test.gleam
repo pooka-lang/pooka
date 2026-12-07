@@ -59,6 +59,11 @@ fn groups(body: String) -> List(List(String)) {
   |> list.map(fn(group) { list.map(group, fn(value) { value.name.name }) })
 }
 
+pub fn independent_functions_keep_source_order_test() {
+  assert groups("zebra() { 1 }\nalpha(zebra) { zebra }\nmiddle() { True }")
+    == [["zebra"], ["alpha"], ["middle"]]
+}
+
 pub fn dependencies_are_inferred_before_callers_test() {
   assert signatures(
       "main() { #(identity(1), identity(\"s\")) }\nidentity(x) { x }",
