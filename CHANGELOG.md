@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Skip unused-declaration reachability checks in public-only modules (#170).
 - Overlap writing reusable type reports with build inference (#165).
 - Skip the temporary native library tree when the build uses no native package compiler (#163).
 - Limit BEAM external-input discovery to foreign artifacts during build validation (#161).
