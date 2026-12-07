@@ -1069,6 +1069,46 @@ pub fn loop_breaks(state: State, loop: Type) -> List(#(Type, Span)) {
   dict.get(state.loop_breaks, id) |> result.unwrap([]) |> list.reverse
 }
 
+/// A caller of an ordinary module can only observe bindings reachable from
+/// its exported signatures. Nominal registries retain their complete state.
+pub fn imported_bindings(
+  state: State,
+  captures: fn() -> List(set.Set(Int)),
+) -> State {
+  case
+    dict.is_empty(state.classes)
+    && dict.is_empty(state.interfaces)
+    && dict.is_empty(state.enums)
+  {
+    True -> {
+      let bindings =
+        list.fold(captures(), dict.new(), fn(found, variables) {
+          collect_bindings(variables, state.bindings, found)
+        })
+      State(..state, bindings:)
+    }
+    False -> state
+  }
+}
+
+fn collect_bindings(
+  variables: set.Set(Int),
+  available: dict.Dict(Int, Binding),
+  found: dict.Dict(Int, Binding),
+) -> dict.Dict(Int, Binding) {
+  list.fold(set.to_list(variables), found, fn(found, id) {
+    case dict.has_key(found, id), dict.get(available, id) {
+      False, Ok(binding) ->
+        collect_bindings(
+          monotype.variables(binding.value),
+          available,
+          dict.insert(found, id, binding),
+        )
+      _, _ -> found
+    }
+  })
+}
+
 /// Combine dependency metadata into a state suitable for the next module's
 /// inference context.
 ///

@@ -73,6 +73,14 @@ pub fn free_variables(value: Scheme, state: State) -> Set(Int) {
   )
 }
 
+/// Variables a caller resolves through the defining module's substitutions.
+pub fn captured_variables(value: Scheme) -> Set(Int) {
+  set.difference(
+    monotype.variables(value.body),
+    set.from_list(value.quantified),
+  )
+}
+
 /// Replace quantified variables with fresh flexible variables at each use.
 /// Unquantified captures keep their existing identity.
 ///
