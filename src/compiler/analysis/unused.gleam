@@ -161,11 +161,23 @@ fn private_warnings(
   uses: List(resolve.Use),
 ) -> List(Diagnostic) {
   let declarations = list.filter_map(module.declarations, ast.declaration_name)
-  let public =
-    declarations
-    |> list.filter(fn(value) { !string.starts_with(value.name, "_") })
-    |> list.map(fn(value) { value.name })
-    |> set.from_list
+  let #(private, public) =
+    list.partition(declarations, fn(value) {
+      string.starts_with(value.name, "_")
+    })
+  case private {
+    [] -> []
+    _ -> unreachable_private(private, public, path, uses)
+  }
+}
+
+fn unreachable_private(
+  private: List(ast.Name),
+  public: List(ast.Name),
+  path: String,
+  uses: List(resolve.Use),
+) -> List(Diagnostic) {
+  let public = list.map(public, fn(value) { value.name }) |> set.from_list
   let #(graph, roots) =
     list.fold(uses, #(dict.new(), public), fn(acc, use_) {
       let #(graph, roots) = acc
@@ -192,12 +204,9 @@ fn private_warnings(
     list.fold(set.to_list(roots), set.new(), fn(visited, root) {
       visit(root, graph, visited)
     })
-  declarations
+  private
   |> list.filter_map(fn(value) {
-    case
-      string.starts_with(value.name, "_")
-      && !set.contains(reachable, value.name)
-    {
+    case !set.contains(reachable, value.name) {
       False -> Error(Nil)
       True ->
         Ok(
