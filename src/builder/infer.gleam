@@ -69,6 +69,7 @@ type Progress {
     cache: String,
     checked_modules: List(String),
     for_build: Bool,
+    writer: type_cache.Writer,
   )
 }
 
@@ -171,6 +172,7 @@ fn preview_with_cache(
     }),
   )
   let state = unify.new()
+  use writer <- type_cache.with_writer(cache, for_build)
   let initial =
     Progress(
       dict.new(),
@@ -180,6 +182,7 @@ fn preview_with_cache(
       cache,
       [],
       for_build,
+      writer,
     )
   use progress <- result.try(
     list.try_fold(ordered, initial, fn(progress, source) {
@@ -391,7 +394,7 @@ fn infer_source(
           ))
         _, _ -> None
       }
-      type_cache.save(progress.cache, source.identity, key, full, trimmed)
+      type_cache.enqueue(progress.writer, source.identity, key, full, trimmed)
     }
     True -> Nil
   }
@@ -418,6 +421,7 @@ fn infer_source(
       Error(_) -> [source.identity, ..progress.checked_modules]
     },
     progress.for_build,
+    progress.writer,
   ))
 }
 

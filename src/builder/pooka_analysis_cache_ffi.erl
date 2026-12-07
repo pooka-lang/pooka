@@ -11,7 +11,7 @@
 %%% ```
 
 -module(pooka_analysis_cache_ffi).
--export([key/2,load/4,save/5,load_details/1,structure_key/3,load_structure/3,save_structure/4]).
+-export([key/2,load/4,enqueue/5,with_writer/3,load_details/1,structure_key/3,load_structure/3,save_structure/4]).
 key(Source,Imports) -> crypto:hash(sha256,term_to_binary({analysis_v1,pooka_beam_ffi:build_fingerprint(),Source,Imports},[deterministic])).
 path(Directory,Identity) ->
     Name=binary:encode_hex(crypto:hash(sha256,Identity),lowercase),
@@ -46,6 +46,62 @@ load_details(Details) ->
             andalso element(1,State) =:= state,
         {ok,State}
     catch _:_ -> {error,nil} end.
+
+%% A single writer overlaps serialization and filesystem work with inference.
+%% Limit the number of pending reports so a large project cannot queue every
+%% module's type state. The cache is optional even if the writer exits early.
+with_writer(<<>>,_,Run) -> Run(no_writer);
+with_writer(Cache,false,Run) -> Run({sync,Cache});
+with_writer(Cache,true,Run) ->
+    Ref = make_ref(),
+    Parent = self(),
+    {Pid,Monitor} = spawn_monitor(fun() ->
+        Owner = erlang:monitor(process,Parent),
+        write_loop(Cache,Parent,Ref,Owner)
+    end),
+    put(Ref,0),
+    try Run({async,Pid,Monitor,Ref})
+    after
+        Pid ! {Ref,stop},
+        receive {'DOWN',Monitor,process,Pid,_} -> ok end,
+        erase(Ref),
+        flush_writer(Ref)
+    end.
+
+enqueue(no_writer,_,_,_,_) -> nil;
+enqueue({sync,Cache},Identity,Key,Value,Trimmed) ->
+    save(Cache,Identity,Key,Value,Trimmed);
+enqueue({async,Pid,Monitor,Ref}=Writer,Identity,Key,Value,Trimmed) ->
+    case get(Ref) of
+        stopped -> nil;
+        Count when Count < 8 ->
+            Pid ! {Ref,save,Identity,Key,Value,Trimmed},
+            put(Ref,Count+1),
+            nil;
+        Count ->
+            receive
+                {Ref,written} ->
+                    put(Ref,Count-1),
+                    enqueue(Writer,Identity,Key,Value,Trimmed);
+                {'DOWN',Monitor,process,Pid,_}=Down ->
+                    self() ! Down,
+                    put(Ref,stopped),
+                    nil
+            end
+    end.
+
+write_loop(Cache,Parent,Ref,Owner) ->
+    receive
+        {Ref,save,Identity,Key,Value,Trimmed} ->
+            save(Cache,Identity,Key,Value,Trimmed),
+            Parent ! {Ref,written},
+            write_loop(Cache,Parent,Ref,Owner);
+        {Ref,stop} -> ok;
+        {'DOWN',Owner,process,Parent,_} -> ok
+    end.
+
+flush_writer(Ref) ->
+    receive {Ref,written} -> flush_writer(Ref) after 0 -> ok end.
 
 save(<<>>,_,_,_,_) -> nil;
 save(Directory,Identity,Key,Value,Trimmed) ->
