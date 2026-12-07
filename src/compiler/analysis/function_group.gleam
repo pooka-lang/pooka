@@ -26,13 +26,9 @@ import gleam/string
 /// caller -> unwrap -> Box -> prepare Box before checking unwrap
 /// ```
 pub fn groups(functions: List(ast.Function)) -> List(List(ast.Function)) {
-  let indexed =
-    functions
-    |> list.index_map(fn(value, index) { #(value.name.name, #(index, value)) })
-    |> dict.from_list
   let names = list.map(functions, fn(value) { value.name.name })
   let known = set.from_list(names)
-  let graph =
+  let dependencies =
     functions
     |> list.map(fn(value) {
       let bound = parameter_names(value.parameters)
@@ -43,6 +39,24 @@ pub fn groups(functions: List(ast.Function)) -> List(List(ast.Function)) {
           |> list.sort(string.compare),
       )
     })
+  // Independent functions already appear in the required source order.
+  case
+    set.size(known) == list.length(functions)
+    && list.all(dependencies, fn(entry) { entry.1 == [] })
+  {
+    True -> list.map(functions, fn(value) { [value] })
+    False -> connected_groups(functions, names, dict.from_list(dependencies))
+  }
+}
+
+fn connected_groups(
+  functions: List(ast.Function),
+  names: List(String),
+  graph: Dict(String, List(String)),
+) -> List(List(ast.Function)) {
+  let indexed =
+    functions
+    |> list.index_map(fn(value, index) { #(value.name.name, #(index, value)) })
     |> dict.from_list
   let #(_, finished) =
     list.fold(names, #(set.new(), []), fn(acc, name) {
