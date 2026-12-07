@@ -2874,13 +2874,20 @@ fn callable_expected(
       },
       diagnostics: list.append(checked.diagnostics, primitive_errors),
     )
-  let captured =
-    generalization_environment(environment, outer)
-    |> list.fold(set.new(), fn(found, value) {
-      set.union(found, scheme.rigid_variables(value, checked.state))
-    })
-  let escaped = set.intersection(captured, set.from_list(introduced))
-  case set.size(escaped) > 0 {
+  // With no new rigid IDs, there is nothing that can escape this callable.
+  let escaped = case introduced {
+    [] -> False
+    [_, ..] -> {
+      let introduced = set.from_list(introduced)
+      environment
+      |> generalization_environment(outer)
+      |> list.any(fn(binding) {
+        let rigid = scheme.rigid_variables(binding, checked.state)
+        !set.is_empty(set.intersection(rigid, introduced))
+      })
+    }
+  }
+  case escaped {
     True ->
       Ok(Inferred(
         monotype.ErrorType,
@@ -2902,28 +2909,33 @@ fn callable_expected(
     False -> {
       let result_type = case checked.type_ {
         monotype.ErrorType -> monotype.ErrorType
-        _ -> unify.apply(return_type, checked.state)
+        _ -> return_type
       }
       let raw =
         unify.apply(
           monotype.FunctionType(parameter_types, result_type),
           checked.state,
         )
-      let #(replacements, state) =
-        list.fold(
-          list.reverse(introduced),
-          #(dict.new(), checked.state),
-          fn(acc, id) {
-            let #(replacements, state) = acc
-            let #(variable, state) = unify.fresh(state)
-            #(dict.insert(replacements, id, variable), state)
-          },
-        )
-      Ok(Inferred(
-        monotype.replace_rigids(raw, replacements),
-        state,
-        checked.diagnostics,
-      ))
+      case introduced {
+        [] -> Ok(Inferred(raw, checked.state, checked.diagnostics))
+        [_, ..] -> {
+          let #(replacements, state) =
+            list.fold(
+              list.reverse(introduced),
+              #(dict.new(), checked.state),
+              fn(acc, id) {
+                let #(replacements, state) = acc
+                let #(variable, state) = unify.fresh(state)
+                #(dict.insert(replacements, id, variable), state)
+              },
+            )
+          Ok(Inferred(
+            monotype.replace_rigids(raw, replacements),
+            state,
+            checked.diagnostics,
+          ))
+        }
+      }
     }
   }
 }
