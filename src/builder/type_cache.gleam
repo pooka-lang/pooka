@@ -156,7 +156,7 @@ pub fn interface(value: module_infer.Module) -> List(String) {
   ])
 }
 
-import gleam/option.{None, Some}
+import gleam/option.{type Option, None, Some}
 
 @external(erlang, "pooka_analysis_cache_ffi", "key")
 pub fn key(
@@ -169,7 +169,11 @@ pub fn load(
   directory: String,
   identity: String,
   key: BitArray,
-) -> Result(module_infer.Module, Nil)
+  for_build: Bool,
+) -> Result(#(module_infer.Module, Option(#(BitArray, BitArray))), Nil)
+
+@external(erlang, "pooka_analysis_cache_ffi", "load_details")
+pub fn load_details(details: BitArray) -> Result(unify.State, Nil)
 
 @external(erlang, "pooka_analysis_cache_ffi", "save")
 pub fn save(
@@ -177,4 +181,5 @@ pub fn save(
   identity: String,
   key: BitArray,
   value: module_infer.Module,
+  trimmed: Option(#(module_infer.Module, BitArray)),
 ) -> Nil

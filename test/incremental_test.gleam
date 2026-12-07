@@ -230,6 +230,23 @@ pub fn cache_corruption_and_missing_outputs_fall_back_to_a_safe_build_test() {
   assert missing.compiled == ["pooka@app@main"]
 }
 
+pub fn a_missing_beam_restores_cached_expression_types_before_lowering_test() {
+  use directory <- support.with_directory("incremental_cached_expression_types")
+  setup(directory)
+  support.write(
+    directory <> "/src/main.pooka",
+    "module main\nmain() { echo (\"bird\" + \"song\") }\n",
+  )
+  let assert Ok(first) = build.build(directory)
+  let module = "pooka@app@main"
+  let target = layout.beam(first.layout, module)
+  let assert Ok(expected) = simplifile.read_bits(target)
+  let assert Ok(Nil) = simplifile.delete_file(target)
+  let assert Ok(rebuilt) = build.build(directory)
+  assert rebuilt.compiled == [module]
+  assert simplifile.read_bits(target) == Ok(expected)
+}
+
 pub fn corrupted_runtime_beams_are_repaired_without_recompiling_source_test() {
   use directory <- support.with_directory("incremental_runtime_repair")
   setup(directory)
