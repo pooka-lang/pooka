@@ -96,7 +96,13 @@ pub fn generate(
   identity: String,
   available: Dict(String, module_infer.Module),
 ) -> Result(Output, Unsupported) {
-  generate_internal(module, namespace, identity, available, False)
+  generate_with_imports(
+    module,
+    namespace,
+    identity,
+    import_codegen_inputs(typed_ast.syntax(module), available),
+    False,
+  )
 }
 
 /// Use the same lowering rules with test declarations included. Generated test
@@ -113,7 +119,13 @@ pub fn generate_tests(
   identity: String,
   available: Dict(String, module_infer.Module),
 ) -> Result(Output, Unsupported) {
-  generate_internal(module, namespace, identity, available, True)
+  generate_with_imports(
+    module,
+    namespace,
+    identity,
+    import_codegen_inputs(typed_ast.syntax(module), available),
+    True,
+  )
 }
 
 pub type ImportedCodegen {
@@ -176,11 +188,11 @@ pub fn import_codegen_inputs(
 /// ```
 ///
 /// Erlang abstract format: https://www.erlang.org/doc/apps/erts/absform.html#module-declarations-and-forms.
-fn generate_internal(
+pub fn generate_with_imports(
   module: typed_ast.Module,
   namespace: String,
   identity: String,
-  available: Dict(String, module_infer.Module),
+  imported_codegen: Dict(String, ImportedCodegen),
   include_tests: Bool,
 ) -> Result(Output, Unsupported) {
   let syntax = typed_ast.syntax(module)
@@ -215,7 +227,6 @@ fn generate_internal(
         }
       },
     )
-  let imported_codegen = import_codegen_inputs(syntax, available)
   let #(functions, modules) =
     list.fold(syntax.imports, #(functions, dict.new()), fn(acc, imported) {
       let identity = string.join(imported.module.segments, "/")
