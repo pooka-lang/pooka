@@ -207,6 +207,29 @@ pub fn foreign_source_headers_and_valid_but_replaced_beams_are_tracked_test() {
   assert support.execute(repaired.directory, "pooka@app@main", []) == Ok("42\n")
 }
 
+pub fn foreign_beam_resources_invalidate_a_reusable_build_test() {
+  use directory <- support.with_directory("incremental_foreign_resources")
+  setup(directory)
+  let resource = directory <> "/resource.txt"
+  let erlang_path =
+    resource |> string.replace("\\", "\\\\") |> string.replace("\"", "\\\"")
+  support.write(resource, "original")
+  support.write(
+    directory <> "/ffi/resource_helper.erl",
+    "-module(resource_helper).\n-export([answer/0]).\n-external_resource(\""
+      <> erlang_path
+      <> "\").\nanswer() -> 42.\n",
+  )
+  let assert Ok(_) = build.build(directory)
+  let assert Ok(cached) = build.build(directory)
+  assert cached.reused
+
+  support.write(resource, "changed")
+  let assert Ok(rebuilt) = build.build(directory)
+  assert !rebuilt.reused
+  assert rebuilt.compiled_foreign == ["resource_helper"]
+}
+
 // Cache data is an optimization rather than authority. Missing artifacts or
 // an unreadable record must fall back to rebuilding from source.
 pub fn cache_corruption_and_missing_outputs_fall_back_to_a_safe_build_test() {
