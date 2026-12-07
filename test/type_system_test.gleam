@@ -35,6 +35,27 @@ fn origin(offset: Int, reason: String) -> unify.Origin {
   )
 }
 
+pub fn ordinary_imports_keep_only_reachable_binding_chains_test() {
+  let #(captured, state) = unify.fresh(unify.new())
+  let #(element, state) = unify.fresh(state)
+  let #(unrelated, state) = unify.fresh(state)
+  let assert types.Variable(unrelated_id) = unrelated
+  let assert Ok(state) =
+    unify.unify(captured, types.ListType(element), origin(1, "list"), state)
+  let assert Ok(state) =
+    unify.unify(element, types.IntType, origin(2, "element"), state)
+  let assert Ok(state) =
+    unify.unify(unrelated, types.BoolType, origin(3, "unrelated"), state)
+  let signature =
+    scheme.quantified(types.TupleType([captured, unrelated]), [unrelated_id])
+  let imported =
+    unify.imported_bindings(state, fn() {
+      [scheme.captured_variables(signature)]
+    })
+  assert unify.apply(captured, imported) == types.ListType(types.IntType)
+  assert unify.apply(unrelated, imported) == unrelated
+}
+
 pub fn primitive_types_are_distinct_test() {
   let state = unify.new()
   let all = [

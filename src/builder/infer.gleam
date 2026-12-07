@@ -17,6 +17,7 @@ import compiler/compiler
 import compiler/typesystem/infer
 import compiler/typesystem/module_infer
 import compiler/typesystem/nominal
+import compiler/typesystem/scheme
 import compiler/typesystem/unify
 import diagnostics/diagnostic.{type Diagnostic}
 import filepath
@@ -224,7 +225,21 @@ fn infer_source(
   let state =
     unify.module_state(
       source.identity,
-      list.map(dependencies, fn(dep) { dep.inferred.state }),
+      list.map(dependencies, fn(dep) {
+        let report = dep.inferred
+        unify.imported_bindings(report.state, fn() {
+          list.append(
+            list.map(report.functions, fn(function) {
+              scheme.captured_variables(function.scheme)
+            }),
+            list.flat_map(report.externals, fn(namespace) {
+              list.map(namespace.functions, fn(function) {
+                scheme.captured_variables(function.scheme)
+              })
+            }),
+          )
+        })
+      }),
     )
   let state = case track_members {
     True -> unify.track_members(state)
