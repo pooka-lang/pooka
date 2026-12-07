@@ -31,7 +31,13 @@ import project/project_error.{type ProjectError}
 import utilities/location
 
 pub type TypedModule {
-  TypedModule(identity: String, path: String, inferred: module_infer.Module)
+  TypedModule(
+    identity: String,
+    path: String,
+    inferred: module_infer.Module,
+    expression_key: Result(BitArray, Nil),
+    materialize: fn() -> Result(module_infer.Module, infer.Unsupported),
+  )
 }
 
 pub type Report {
@@ -62,6 +68,7 @@ type Progress {
     diagnostics: List(Diagnostic),
     cache: String,
     checked_modules: List(String),
+    for_build: Bool,
   )
 }
 
@@ -73,11 +80,23 @@ pub fn preview(directory: String) -> Result(Report, PreviewError) {
 }
 
 pub fn preview_report(checked: check.Report) -> Result(Report, PreviewError) {
+  preview_cached(checked, False)
+}
+
+pub fn preview_build(checked: check.Report) -> Result(Report, PreviewError) {
+  preview_cached(checked, True)
+}
+
+fn preview_cached(
+  checked: check.Report,
+  for_build: Bool,
+) -> Result(Report, PreviewError) {
   preview_with_cache(
     checked,
     filepath.join(checked.project.root, "build/analysis"),
     False,
     False,
+    for_build,
   )
 }
 
@@ -88,13 +107,13 @@ pub fn preview_in_memory(
   // Editor reports retain lints from intact buffers even when a neighbour
   // is still being typed and has structural errors.
   let files = list.map(checked.files, compiler.with_lints)
-  preview_with_cache(check.Report(..checked, files:), "", True, False)
+  preview_with_cache(check.Report(..checked, files:), "", True, False, False)
 }
 
 pub fn definitions_in_memory(
   checked: check.Report,
 ) -> Result(Report, PreviewError) {
-  preview_with_cache(checked, "", True, True)
+  preview_with_cache(checked, "", True, True, False)
 }
 
 fn preview_with_cache(
@@ -102,6 +121,7 @@ fn preview_with_cache(
   cache: String,
   editor: Bool,
   track_members: Bool,
+  for_build: Bool,
 ) -> Result(Report, PreviewError) {
   let structural = check.diagnostics(checked)
   use Nil <- result.try(case !editor && diagnostic.has_errors(structural) {
@@ -152,7 +172,15 @@ fn preview_with_cache(
   )
   let state = unify.new()
   let initial =
-    Progress(dict.new(), [], state, check.diagnostics(checked), cache, [])
+    Progress(
+      dict.new(),
+      [],
+      state,
+      check.diagnostics(checked),
+      cache,
+      [],
+      for_build,
+    )
   use progress <- result.try(
     list.try_fold(ordered, initial, fn(progress, source) {
       infer_next(source, Production, progress, editor, track_members)
@@ -228,16 +256,7 @@ fn infer_source(
       list.map(dependencies, fn(dep) {
         let report = dep.inferred
         unify.imported_bindings(report.state, fn() {
-          list.append(
-            list.map(report.functions, fn(function) {
-              scheme.captured_variables(function.scheme)
-            }),
-            list.flat_map(report.externals, fn(namespace) {
-              list.map(namespace.functions, fn(function) {
-                scheme.captured_variables(function.scheme)
-              })
-            }),
-          )
+          captured_variables(report)
         })
       }),
     )
@@ -299,28 +318,54 @@ fn infer_source(
         }
       })
     })
-  let cached = type_cache.load(progress.cache, source.identity, key)
-  use report <- result.try(
+  let can_defer = progress.for_build && unify.can_defer_codegen(state)
+  let cached = type_cache.load(progress.cache, source.identity, key, can_defer)
+  let rebase = fn(cached: module_infer.Module) {
+    module_infer.Module(
+      ..cached,
+      state: unify.rebase_module(
+        cached.state,
+        state,
+        source.identity,
+        source.path,
+      ),
+    )
+  }
+  let infer_source = fn() {
+    module_infer.infer(source.syntax, environment, state, source.path)
+  }
+  use #(report, materialize) <- result.try(
     case cached {
-      Ok(cached) ->
-        Ok(
-          module_infer.Module(
-            ..cached,
-            state: unify.rebase_module(
-              cached.state,
-              state,
-              source.identity,
-              source.path,
-            ),
-          ),
-        )
-      Error(_) -> {
-        module_infer.infer(source.syntax, environment, state, source.path)
+      Ok(#(cached, deferred)) -> {
+        let report = rebase(cached)
+        let materialize = fn() {
+          case deferred {
+            None -> Ok(report)
+            Some(#(bytes, _)) ->
+              case type_cache.load_details(bytes) {
+                Ok(full) ->
+                  Ok(rebase(module_infer.Module(..cached, state: full)))
+                Error(Nil) -> infer_source()
+              }
+          }
+        }
+        Ok(#(report, materialize))
+      }
+      Error(Nil) -> {
+        use report <- result.map(infer_source())
+        #(report, fn() { Ok(report) })
       }
     }
     |> result.map_error(UnsupportedSource(source.path, _)),
   )
 
+  let expression_key = case cached, progress.for_build {
+    Ok(#(_, Some(#(_, expression_key)))), _ -> Ok(expression_key)
+    _, True ->
+      unify.codegen_expressions(report.state, source.path)
+      |> result.map(expression_digest)
+    _, False -> Error(Nil)
+  }
   case diagnostic.has_errors(report.diagnostics) || result.is_ok(cached) {
     False -> {
       // A cache hit rebases the saved local inference onto the current
@@ -332,32 +377,60 @@ fn infer_source(
           source.identity,
           source.path,
         )
-      type_cache.save(
-        progress.cache,
-        source.identity,
-        key,
-        module_infer.Module(..report, state: local),
-      )
+      let full = module_infer.Module(..report, state: local)
+      let trimmed = case can_defer, expression_key {
+        True, Ok(expression_key) ->
+          Some(#(
+            module_infer.Module(
+              ..full,
+              state: unify.for_import_cache(local, fn() {
+                captured_variables(report)
+              }),
+            ),
+            expression_key,
+          ))
+        _, _ -> None
+      }
+      type_cache.save(progress.cache, source.identity, key, full, trimmed)
     }
     True -> Nil
   }
-  let typed = TypedModule(source.identity, source.path, report)
+  let typed =
+    TypedModule(
+      source.identity,
+      source.path,
+      report,
+      expression_key,
+      materialize,
+    )
   let available = case role {
     Production -> dict.insert(progress.available, source.identity, typed)
     TestClient -> progress.available
   }
-  Ok(
-    Progress(
-      available,
-      [typed, ..progress.modules],
-      report.state,
-      list.append(progress.diagnostics, report.diagnostics),
-      progress.cache,
-      case cached {
-        Ok(_) -> progress.checked_modules
-        Error(_) -> [source.identity, ..progress.checked_modules]
-      },
-    ),
+  Ok(Progress(
+    available,
+    [typed, ..progress.modules],
+    report.state,
+    list.append(progress.diagnostics, report.diagnostics),
+    progress.cache,
+    case cached {
+      Ok(_) -> progress.checked_modules
+      Error(_) -> [source.identity, ..progress.checked_modules]
+    },
+    progress.for_build,
+  ))
+}
+
+fn captured_variables(report: module_infer.Module) {
+  list.append(
+    list.map(report.functions, fn(function) {
+      scheme.captured_variables(function.scheme)
+    }),
+    list.flat_map(report.externals, fn(namespace) {
+      list.map(namespace.functions, fn(function) {
+        scheme.captured_variables(function.scheme)
+      })
+    }),
   )
 }
 
@@ -544,3 +617,6 @@ pub fn unsupported_diagnostic(
     "This program uses a feature outside the executable core.",
   )
 }
+
+@external(erlang, "pooka_incremental_ffi", "digest")
+fn expression_digest(value: a) -> BitArray

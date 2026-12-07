@@ -1257,3 +1257,20 @@ pub fn codegen_expressions(
     False -> Error(Nil)
   }
 }
+
+/// A slim cache is independent of changes to imported substitution state.
+pub fn can_defer_codegen(state: State) -> Bool {
+  dict.is_empty(state.bindings)
+  && dict.is_empty(state.classes)
+  && dict.is_empty(state.interfaces)
+  && dict.is_empty(state.enums)
+}
+
+/// Keep callable substitutions and nominal declarations in slim cache entries.
+pub fn for_import_cache(
+  state: State,
+  captures: fn() -> List(set.Set(Int)),
+) -> State {
+  let state = imported_bindings(state, captures)
+  State(..state, expressions: dict.new(), loop_breaks: dict.new())
+}

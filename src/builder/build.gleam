@@ -29,7 +29,6 @@ import compiler/parser/ast
 import compiler/parser/parser
 import compiler/typesystem/monotype
 import compiler/typesystem/typed_ast
-import compiler/typesystem/unify
 import diagnostics/diagnostic.{type Diagnostic}
 import filepath
 import gleam/dict.{type Dict}
@@ -355,7 +354,7 @@ fn compile_project(
       Failure(Error(Nil), [project_error.to_diagnostic(error)])
     }),
   )
-  use inferred <- result.try(case infer.preview_report(checked) {
+  use inferred <- result.try(case infer.preview_build(checked) {
     Ok(inferred) -> {
       case diagnostic.has_errors(inferred.diagnostics) {
         True ->
@@ -415,9 +414,7 @@ fn compile_project(
       let name = erlang.module_name(namespace, identity)
       let imports = erlang.import_codegen_inputs(file.parsed.module, available)
       let syntax = file.parsed.module
-      let key = case
-        unify.codegen_expressions(module.inferred.state, module.path)
-      {
+      let key = case module.expression_key {
         Error(Nil) -> None
         Ok(expressions) ->
           Some(
@@ -930,11 +927,13 @@ fn generate_artifact(
   identity: String,
   include_tests: Bool,
 ) -> Result(erlang.Output, List(Diagnostic)) {
-  use typed <- result.try(typed_ast.checked(
-    syntax,
-    module.inferred,
-    module.path,
-  ))
+  use full <- result.try(
+    module.materialize()
+    |> result.map_error(fn(feature) {
+      [infer.unsupported_diagnostic(module.path, feature)]
+    }),
+  )
+  use typed <- result.try(typed_ast.checked(syntax, full, module.path))
   use generated <- result.try(
     erlang.generate_with_imports(
       typed,

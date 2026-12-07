@@ -11,7 +11,7 @@
 %%% ```
 
 -module(pooka_analysis_cache_ffi).
--export([key/2,load/3,save/4,structure_key/3,load_structure/3,save_structure/4]).
+-export([key/2,load/4,save/5,load_details/1,structure_key/3,load_structure/3,save_structure/4]).
 key(Source,Imports) -> crypto:hash(sha256,term_to_binary({analysis_v1,pooka_beam_ffi:build_fingerprint(),Source,Imports},[deterministic])).
 path(Directory,Identity) ->
     Name=binary:encode_hex(crypto:hash(sha256,Identity),lowercase),
@@ -20,26 +20,44 @@ path(Directory,Identity) ->
 
 %% Verify the cache version, requested key and payload hash before decoding a typed report.
 %% Any read/shape failure is an ordinary cache miss.
-load(<<>>,_,_) -> {error,nil};
-load(Directory,Identity,Key) ->
+load(<<>>,_,_,_) -> {error,nil};
+load(Directory,Identity,Key,ForBuild) ->
     try
         {ok,Bytes}=file:read_file(path(Directory,Identity)),
-        {pooka_analysis_v2,Key,Hash,Atoms,Payload}=binary_to_term(Bytes,[safe]),
-        true=crypto:hash(sha256,term_to_binary({Atoms,Payload}))=:=Hash,
+        {pooka_analysis_v3,Key,Hash,Atoms,Metadata,Details,ExpressionKey}=binary_to_term(Bytes,[safe]),
+        true=crypto:hash(sha256,term_to_binary({Atoms,Metadata,Details,ExpressionKey}))=:=Hash,
         _=[binary_to_atom(Atom,utf8) || Atom <- Atoms],
-        Value=binary_to_term(Payload,[safe]),
-        true=is_tuple(Value) andalso element(1,Value)=:=module andalso tuple_size(Value)=:=5,
-        {ok,Value}
+        Packed=binary_to_term(Metadata,[safe]),
+        {module,_,_,_,_}=Packed,
+        case {ForBuild,Details} of
+            {_,<<>>} -> {ok,{Packed,none}};
+            {true,_} -> {ok,{Packed,{some,{Details,ExpressionKey}}}};
+            {false,_} ->
+                {ok,State}=load_details(Details),
+                {ok,{setelement(4,Packed,State),none}}
+        end
     catch _:_ -> {error,nil} end.
-%% Write a compressed, hashed cache payload through the atomic writer. Failure to cache
-%% must not make a successfully checked program fail.
-save(<<>>,_,_,_) -> nil;
-save(Directory,Identity,Key,Value) ->
+
+%% Restore expression state only when a cached module needs lowering.
+load_details(Details) ->
+    try
+        State = binary_to_term(Details,[safe]),
+        true = is_tuple(State) andalso tuple_size(State) =:= 12
+            andalso element(1,State) =:= state,
+        {ok,State}
+    catch _:_ -> {error,nil} end.
+
+save(<<>>,_,_,_,_) -> nil;
+save(Directory,Identity,Key,Value,Trimmed) ->
     try
         Path=path(Directory,Identity),ok=filelib:ensure_dir(Path),
-        Payload=term_to_binary(Value,[compressed]),
+        {Metadata,Details,ExpressionKey}=case Trimmed of
+            none -> {term_to_binary(Value,[compressed]),<<>>,<<>>};
+            {some,{Light,KeyForExpressions}} ->
+                {term_to_binary(Light,[compressed]),term_to_binary(element(4,Value),[compressed]),KeyForExpressions}
+        end,
         Atoms=[atom_to_binary(Atom,utf8) || Atom <- sets:to_list(atoms(Value,sets:new([{version,2}])))],
-        Bytes=term_to_binary({pooka_analysis_v2,Key,crypto:hash(sha256,term_to_binary({Atoms,Payload})),Atoms,Payload}),
+        Bytes=term_to_binary({pooka_analysis_v3,Key,crypto:hash(sha256,term_to_binary({Atoms,Metadata,Details,ExpressionKey})),Atoms,Metadata,Details,ExpressionKey}),
         _=pooka_package_ffi:write_atomic(unicode:characters_to_binary(Path),Bytes),nil
     catch _:_ -> nil end.
 
