@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Overlap writing reusable type reports with build inference (#165).
 - Skip the temporary native library tree when the build uses no native package compiler (#163).
 - Limit BEAM external-input discovery to foreign artifacts during build validation (#161).
 - Index module names and package entry modules once during project checks (#159).

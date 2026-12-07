@@ -175,9 +175,16 @@ pub fn load(
 @external(erlang, "pooka_analysis_cache_ffi", "load_details")
 pub fn load_details(details: BitArray) -> Result(unify.State, Nil)
 
-@external(erlang, "pooka_analysis_cache_ffi", "save")
-pub fn save(
-  directory: String,
+pub type Writer
+
+/// Keep cache I/O off the inference path during a build. The callback
+/// finishes before leaving the scope, along with any pending writes.
+@external(erlang, "pooka_analysis_cache_ffi", "with_writer")
+pub fn with_writer(cache: String, for_build: Bool, run: fn(Writer) -> a) -> a
+
+@external(erlang, "pooka_analysis_cache_ffi", "enqueue")
+pub fn enqueue(
+  writer: Writer,
   identity: String,
   key: BitArray,
   value: module_infer.Module,
