@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Reuse the parsed syntax and structural checks of unchanged sources during incremental builds (#149).
 - Skip rigid-variable escape scans for callables that introduce no universal variables (#150).
 - Carry only reachable type substitutions across imports without nominal metadata (#147).
 - Lower modules and compile their BEAM files within the same worker, leaving reused artifacts out of the pool (#145).
