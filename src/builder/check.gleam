@@ -243,10 +243,17 @@ fn check_graph_sources(
         #(package.module_owner(identity, loaded.name).1, identity, file.path)
       })
     })
+  let module_counts =
+    list.fold(identities, dict.new(), fn(counts, item) {
+      dict.insert(
+        counts,
+        item.0,
+        result.unwrap(dict.get(counts, item.0), 0) + 1,
+      )
+    })
   let collisions =
     list.filter(identities, fn(item) {
-      item.0 != "main"
-      && list.count(identities, fn(other) { other.0 == item.0 }) > 1
+      item.0 != "main" && result.unwrap(dict.get(module_counts, item.0), 0) > 1
     })
     |> list.map(fn(item) {
       diagnostic.error(
@@ -263,19 +270,23 @@ fn check_graph_sources(
     |> list.filter(fn(item) { item.0 != "main" })
     |> list.map(fn(item) { #(item.0, item.1) })
     |> dict.from_list
+  let package_mains =
+    list.fold_right(identities, dict.new(), fn(found, item) {
+      case item {
+        #("main", identity, path) ->
+          dict.insert(found, package.owner(path, loaded.name), identity)
+        _ -> found
+      }
+    })
   let files =
     list.map(files, fn(file) {
       let syntax = file.parsed.module
       // Each package's entry point is private to that package. Never let the
       // last dependency named main steal an owner's local import.
       let owner = package.owner(file.path, loaded.name)
-      let local_names = case
-        list.find(identities, fn(item) {
-          item.0 == "main" && package.owner(item.2, loaded.name) == owner
-        })
-      {
-        Ok(main) -> dict.insert(module_names, "main", main.1)
-        Error(_) -> module_names
+      let local_names = case dict.get(package_mains, owner) {
+        Ok(identity) -> dict.insert(module_names, "main", identity)
+        Error(Nil) -> module_names
       }
       let imports =
         list.map(syntax.imports, fn(imported) {

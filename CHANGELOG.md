@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Index module names and package entry modules once during project checks (#159).
 - Avoid scanning the active import path at every step of cycle detection (#157).
 - Defer loading cached expression state until a module needs new BEAM output (#155).
 - Skip unnecessary type-environment scans when checking call arguments (#153).
