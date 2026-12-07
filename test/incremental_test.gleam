@@ -100,6 +100,36 @@ pub fn changed_interfaces_are_checked_and_clean_builds_agree_test() {
   assert incremental_error.diagnostics == clean_error.diagnostics
 }
 
+pub fn cached_syntax_uses_current_exports_and_rebuilds_after_corruption_test() {
+  use directory <- support.with_directory("incremental_source_cache")
+  setup(directory)
+  let entry = directory <> "/src/main.pooka"
+  let helper = directory <> "/src/helper.pooka"
+  let cache = directory <> "/build/structure/dev"
+  support.write(
+    entry,
+    "module main\nimport helper.{answer}\nmain() { echo answer() }\n",
+  )
+  support.write(helper, "module helper\nanswer() { 41 }\n")
+  let assert Ok(_) = build.build(directory)
+  let assert Ok(entries) = simplifile.read_directory(cache)
+  assert list.length(entries) == 2
+
+  support.write(helper, "module helper\nreplacement() { 42 }\n")
+  let assert Error(failure) = build.build(directory)
+  assert list.any(failure.diagnostics, fn(item) {
+    item.id == "analysis.unknown_imported_name"
+  })
+
+  list.each(entries, fn(entry) {
+    support.write(cache <> "/" <> entry, "incomplete cache data")
+  })
+  support.write(helper, "module helper\nanswer() { 43 }\n")
+  let assert Ok(rebuilt) = build.build(directory)
+  assert rebuilt.compiled == ["pooka@app@helper"]
+  assert support.execute(rebuilt.directory, "pooka@app@main", []) == Ok("43\n")
+}
+
 pub fn compact_analysis_reports_rebase_transitive_generic_imports_test() {
   use directory <- support.with_directory("incremental_compact_analysis")
   setup(directory)

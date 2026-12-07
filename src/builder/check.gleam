@@ -13,12 +13,14 @@
 import builder/nif
 import compiler/analysis/module
 import compiler/compiler.{type Checked}
+import compiler/lexer/lexer
 import compiler/parser/ast
 import compiler/parser/parser
 import diagnostics/diagnostic.{type Diagnostic}
 import filepath
 import gleam/dict.{type Dict}
 import gleam/list
+import gleam/option.{type Option, None, Some}
 import gleam/result
 import gleam/set
 import gleam/string
@@ -86,7 +88,12 @@ pub fn check_graph(
   graph: package.Graph,
   include_tests: Bool,
 ) -> Result(Report, ProjectError) {
-  check_graph_with_overlays(graph, include_tests, dict.new(), False)
+  let mode = case include_tests {
+    True -> "dev"
+    False -> "prod"
+  }
+  let cache = filepath.join(graph.root.root, "build/structure/" <> mode)
+  check_graph_sources(graph, include_tests, dict.new(), False, Some(cache))
 }
 
 pub fn check_graph_with_overlays(
@@ -94,6 +101,16 @@ pub fn check_graph_with_overlays(
   include_tests: Bool,
   overlays: Dict(String, String),
   editor: Bool,
+) -> Result(Report, ProjectError) {
+  check_graph_sources(graph, include_tests, overlays, editor, None)
+}
+
+fn check_graph_sources(
+  graph: package.Graph,
+  include_tests: Bool,
+  overlays: Dict(String, String),
+  editor: Bool,
+  cache: Option(String),
 ) -> Result(Report, ProjectError) {
   let loaded = graph.root
   use groups <- result.try(
@@ -143,6 +160,7 @@ pub fn check_graph_with_overlays(
             },
             overlays,
             editor,
+            cache,
           )
         }),
       )
@@ -331,6 +349,7 @@ fn check_file(
   source_path: String,
   overlays: Dict(String, String),
   editor: Bool,
+  cache: Option(String),
 ) -> Result(Checked, ProjectError) {
   let absolute = filepath.join(project.root, file.path)
   use source <- result.try(
@@ -344,13 +363,71 @@ fn check_file(
       _,
     )),
   )
-  Ok(compiler.check_structure(
-    source_path,
-    source,
-    include_tests,
-    editor && include_tests,
-  ))
+  Ok(case cache {
+    None ->
+      compiler.check_structure(
+        source_path,
+        source,
+        include_tests,
+        editor && include_tests,
+      )
+    Some(directory) ->
+      check_build_source(directory, source_path, source, include_tests)
+  })
 }
+
+/// Build reports need a source's syntax and structural diagnostics. Resolution
+/// still runs against the currently visible exports, and editors use real tokens.
+fn check_build_source(
+  cache: String,
+  path: String,
+  source: String,
+  include_tests: Bool,
+) -> Checked {
+  let key = structure_key(path, source, include_tests)
+  case load_structure(cache, path, key) {
+    Ok(#(syntax, diagnostics)) ->
+      compiler.Checked(
+        path:,
+        source:,
+        lexed: lexer.Lexed([], []),
+        parsed: parser.Output(syntax, []),
+        structural_diagnostics: diagnostics,
+        uses: [],
+        diagnostics:,
+      )
+    Error(Nil) -> {
+      let checked = compiler.check_structure(path, source, include_tests, False)
+      case checked.lexed.errors, checked.parsed.errors {
+        [], [] ->
+          save_structure(cache, path, key, #(
+            checked.parsed.module,
+            checked.structural_diagnostics,
+          ))
+        _, _ -> Nil
+      }
+      checked
+    }
+  }
+}
+
+@external(erlang, "pooka_analysis_cache_ffi", "structure_key")
+fn structure_key(path: String, source: String, include_tests: Bool) -> BitArray
+
+@external(erlang, "pooka_analysis_cache_ffi", "load_structure")
+fn load_structure(
+  directory: String,
+  path: String,
+  key: BitArray,
+) -> Result(#(ast.Module, List(Diagnostic)), Nil)
+
+@external(erlang, "pooka_analysis_cache_ffi", "save_structure")
+fn save_structure(
+  directory: String,
+  path: String,
+  key: BitArray,
+  checked: #(ast.Module, List(Diagnostic)),
+) -> Nil
 
 pub fn diagnostics(report: Report) -> List(Diagnostic) {
   list.append(
