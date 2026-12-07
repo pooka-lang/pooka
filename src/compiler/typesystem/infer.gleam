@@ -1239,19 +1239,27 @@ fn infer_arguments(
   path: String,
   context: Context,
 ) -> Result(#(List(Type), unify.State, List(Diagnostic)), Unsupported) {
-  let parameters = case unify.apply(callee, state) {
+  // The caller handles arity diagnostics even when there are no arguments.
+  use <- bool.lazy_guard(values == [], fn() { Ok(#([], state, [])) })
+  let callee = unify.apply(callee, state)
+  let parameters = case callee {
     monotype.FunctionType(parameters, _) -> parameters
     _ -> []
   }
   case list.length(parameters) == list.length(values) {
     True -> {
-      let captured =
-        environment_schemes(environment)
-        |> list.fold(set.new(), fn(found, value) {
-          set.union(found, scheme.free_variables(value, state))
-        })
-      let eligible =
-        set.difference(monotype.variables(unify.apply(callee, state)), captured)
+      let variables = monotype.variables(callee)
+      let eligible = case set.is_empty(variables) {
+        True -> variables
+        False -> {
+          let captured =
+            environment_schemes(environment)
+            |> list.fold(set.new(), fn(found, value) {
+              set.union(found, scheme.free_variables(value, state))
+            })
+          set.difference(variables, captured)
+        }
+      }
       let #(known, state) =
         argument_shapes(values, environment, state, path, context)
       let bounds =

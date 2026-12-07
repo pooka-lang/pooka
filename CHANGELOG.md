@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Skip unnecessary type-environment scans when checking call arguments (#153).
 - Reuse the parsed syntax and structural checks of unchanged sources during incremental builds (#149).
 - Skip rigid-variable escape scans for callables that introduce no universal variables (#150).
 - Carry only reachable type substitutions across imports without nominal metadata (#147).

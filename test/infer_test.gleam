@@ -67,6 +67,16 @@ pub fn closure_and_application_inference_test() {
     == "#(Int, String)"
 }
 
+pub fn calls_without_arguments_still_check_arity_and_generalize_results_test() {
+  let wrong = expression("(fn(value) { value })()")
+  assert list.map(wrong.diagnostics, fn(value) { value.title })
+    == ["type arity mismatch"]
+  assert type_of(
+      "{ let empty = fn() { [] }\n#([1, ..empty()], [\"a\", ..empty()]) }",
+    )
+    == "#(List(Int), List(String))"
+}
+
 // The closure may get fresh parameters at each use, but a captured value is
 // still one shared value. Generalizing it would allow incompatible uses of
 // the same capture.
