@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Lower modules and compile their BEAM files within the same worker, leaving reused artifacts out of the pool (#145).
 - Resolve names and run unused-declaration checks once after collecting package exports (#143).
 - Skip type-environment scans when inferred function types contain no free variables (#141).
 - Store a smaller build report after compiling, keeping diagnostics and command metadata (#139).
