@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Skip the temporary native library tree when the build uses no native package compiler (#163).
 - Limit BEAM external-input discovery to foreign artifacts during build validation (#161).
 - Index module names and package entry modules once during project checks (#159).
 - Avoid scanning the active import path at every step of cycle detection (#157).

@@ -502,20 +502,18 @@ fn compile_project(
     True -> list.append(checked.packages, [checked.project])
     False -> checked.packages
   }
-  use native_library <- result.try(
-    native.directory(paths.target)
-    |> result.map_error(failure(checked, paths.target, _)),
+  let needs_native_library =
+    list.any(owners, fn(owner) { owner.kind != dependency.Pooka })
+  use native_library <- with_native_library(
+    needs_native_library,
+    paths.target,
+    checked,
   )
-  use <- native.using_directory(native_library)
 
   use runtimes <- result.try(
     owners
     |> list.filter(fn(owner) { owner.kind == dependency.Pooka })
     |> list.try_map(fn(owner) {
-      let selected =
-        list.filter(artifacts, fn(a) {
-          string.starts_with(a.name, "pooka@" <> owner.name <> "@")
-        })
       let owner_paths = layout.erlang(checked.project.root, owner.name, mode)
       let name = runtime.name(owner.name)
       let cached = case reuse {
@@ -529,23 +527,33 @@ fn compile_project(
         }
         |> result.map_error(failure(checked, owner.root, _)),
       )
-      let resource =
-        application.render_with_metadata(
-          owner.name,
-          owner.version,
-          [name, ..list.map(selected, fn(a) { a.name })],
-          [],
-          owner.config,
-        )
-      use Nil <- result.try(
-        native.stage_pooka(
-          owner,
-          native_library,
-          [#(name, binary), ..list.map(selected, fn(a) { #(a.name, a.binary) })],
-          resource,
-        )
-        |> result.map_error(failure(checked, owner.root, _)),
-      )
+      use Nil <- result.try(case native_library {
+        "" -> Ok(Nil)
+        _ -> {
+          let selected =
+            list.filter(artifacts, fn(a) {
+              string.starts_with(a.name, "pooka@" <> owner.name <> "@")
+            })
+          let resource =
+            application.render_with_metadata(
+              owner.name,
+              owner.version,
+              [name, ..list.map(selected, fn(a) { a.name })],
+              [],
+              owner.config,
+            )
+          native.stage_pooka(
+            owner,
+            native_library,
+            [
+              #(name, binary),
+              ..list.map(selected, fn(a) { #(a.name, a.binary) })
+            ],
+            resource,
+          )
+          |> result.map_error(failure(checked, owner.root, _))
+        }
+      })
       Ok(#(owner.name, binary))
     }),
   )
@@ -864,6 +872,25 @@ fn compile_project(
       }
     }),
   ))
+}
+
+/// Only native package builders need a temporary BEAM library tree.
+fn with_native_library(
+  enabled: Bool,
+  target: String,
+  checked: check.Report,
+  run: fn(String) -> Result(a, Failure),
+) -> Result(a, Failure) {
+  case enabled {
+    False -> run("")
+    True -> {
+      use directory <- result.try(
+        native.directory(target)
+        |> result.map_error(failure(checked, target, _)),
+      )
+      native.using_directory(directory, fn() { run(directory) })
+    }
+  }
 }
 
 /// Keep the forms local to a single worker from lowering through emission.
