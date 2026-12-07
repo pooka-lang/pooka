@@ -344,11 +344,12 @@ fn check_file(
       _,
     )),
   )
-  Ok(case editor, include_tests {
-    True, True -> compiler.check_editor_source(source_path, source)
-    False, True -> compiler.check_source(source_path, source)
-    _, False -> compiler.check_production_source(source_path, source)
-  })
+  Ok(compiler.check_structure(
+    source_path,
+    source,
+    include_tests,
+    editor && include_tests,
+  ))
 }
 
 pub fn diagnostics(report: Report) -> List(Diagnostic) {

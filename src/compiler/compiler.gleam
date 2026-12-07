@@ -51,7 +51,9 @@ pub type Checked {
 /// source with a syntax error -> Checked report carrying that error
 /// ```
 pub fn check_source(path: String, source: String) -> Checked {
-  check_source_mode(path, source, True, False)
+  check_structure(path, source, True, False)
+  |> with_exports(dict.new())
+  |> with_lints
 }
 
 /// Run structural checking while excluding test declarations from the production
@@ -61,14 +63,19 @@ pub fn check_source(path: String, source: String) -> Checked {
 /// production build -> test declarations do not become application functions
 /// ```
 pub fn check_production_source(path: String, source: String) -> Checked {
-  check_source_mode(path, source, False, False)
+  check_structure(path, source, False, False)
+  |> with_exports(dict.new())
+  |> with_lints
 }
 
 pub fn check_editor_source(path: String, source: String) -> Checked {
-  check_source_mode(path, source, True, True)
+  check_structure(path, source, True, True)
+  |> with_exports(dict.new())
+  |> with_lints
 }
 
-fn check_source_mode(
+/// Read and validate a source file before its package exports are available.
+pub fn check_structure(
   path: String,
   source: String,
   include_tests: Bool,
@@ -140,19 +147,15 @@ fn check_source_mode(
     ]
     |> list.flatten
     |> diagnostic.sort
-  with_exports(
-    Checked(
-      path:,
-      source:,
-      lexed:,
-      parsed:,
-      structural_diagnostics: diagnostics,
-      uses: [],
-      diagnostics:,
-    ),
-    dict.new(),
+  Checked(
+    path:,
+    source:,
+    lexed:,
+    parsed:,
+    structural_diagnostics: diagnostics,
+    uses: [],
+    diagnostics:,
   )
-  |> with_lints
 }
 
 pub fn expected_module_path(path: String) -> Result(String, Nil) {
