@@ -53,7 +53,7 @@ pub fn check(sources: List(SourceModule)) -> List(Diagnostic) {
     |> dict.from_list
   let walked =
     list.fold(sources, Walk(set.new(), []), fn(state, source) {
-      visit(source.identity, graph, [], state)
+      visit(source.identity, graph, [], set.new(), state)
     })
   diagnostic.sort(walked.diagnostics)
 }
@@ -62,26 +62,27 @@ fn visit(
   name: String,
   graph: Dict(String, List(Edge)),
   trail: List(#(String, Edge)),
+  active: Set(String),
   state: Walk,
 ) -> Walk {
-  case cycle_edges(name, trail) {
-    Ok(edges) ->
+  case set.contains(active, name), set.contains(state.completed, name) {
+    True, _ -> {
+      let assert Ok(edges) = cycle_edges(name, trail)
       Walk(..state, diagnostics: [cycle_diagnostic(edges), ..state.diagnostics])
-    Error(Nil) ->
-      case set.contains(state.completed, name) {
-        True -> state
-        False -> {
-          let edges = case dict.get(graph, name) {
-            Ok(edges) -> edges
-            Error(Nil) -> []
-          }
-          let state =
-            list.fold(edges, state, fn(state, edge) {
-              visit(edge.target, graph, [#(name, edge), ..trail], state)
-            })
-          Walk(..state, completed: set.insert(state.completed, name))
-        }
+    }
+    False, True -> state
+    False, False -> {
+      let edges = case dict.get(graph, name) {
+        Ok(edges) -> edges
+        Error(Nil) -> []
       }
+      let active = set.insert(active, name)
+      let state =
+        list.fold(edges, state, fn(state, edge) {
+          visit(edge.target, graph, [#(name, edge), ..trail], active, state)
+        })
+      Walk(..state, completed: set.insert(state.completed, name))
+    }
   }
 }
 

@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Avoid scanning the active import path at every step of cycle detection (#157).
 - Defer loading cached expression state until a module needs new BEAM output (#155).
 - Skip unnecessary type-environment scans when checking call arguments (#153).
 - Reuse the parsed syntax and structural checks of unchanged sources during incremental builds (#149).
