@@ -35,18 +35,42 @@ pub fn with_block_recovery(
   tokens: List(Lexeme),
   recover_blocks: Bool,
 ) -> Parser {
-  let tokens =
-    list.filter(tokens, fn(lexeme) {
-      case lexeme.token {
-        token.Comment(_) | token.Unexpected(_) -> False
-        _ -> True
-      }
-    })
-  let tokens = case list.last(tokens) {
-    Ok(Lexeme(token: token.EndOfFile, ..)) -> tokens
-    _ -> list.append(tokens, [end_of_file(location.start())])
+  let tokens = case ready_tokens(tokens) {
+    True -> tokens
+    False -> prepare_tokens(tokens, [])
   }
   Parser(tokens:, previous_end: location.start(), errors: [], recover_blocks:)
+}
+
+// Keep the lexer's list when it already contains only tokens the parser
+// accepts and ends at the original EOF span.
+fn ready_tokens(tokens: List(Lexeme)) -> Bool {
+  case tokens {
+    [Lexeme(token: token.EndOfFile, ..)] -> True
+    [Lexeme(token: token.Comment(_), ..), ..]
+    | [Lexeme(token: token.Unexpected(_), ..), ..]
+    | [] -> False
+    [_, ..rest] -> ready_tokens(rest)
+  }
+}
+
+fn prepare_tokens(
+  tokens: List(Lexeme),
+  reversed: List(Lexeme),
+) -> List(Lexeme) {
+  case tokens {
+    [Lexeme(token: token.Comment(_), ..), ..rest]
+    | [Lexeme(token: token.Unexpected(_), ..), ..rest] ->
+      prepare_tokens(rest, reversed)
+    [lexeme, ..rest] -> prepare_tokens(rest, [lexeme, ..reversed])
+    [] -> {
+      let reversed = case reversed {
+        [Lexeme(token: token.EndOfFile, ..), ..] -> reversed
+        _ -> [end_of_file(location.start()), ..reversed]
+      }
+      list.reverse(reversed)
+    }
+  }
 }
 
 pub fn recovers_blocks(parser: Parser) -> Bool {

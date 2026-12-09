@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Reuse the lexer token list when parser setup has nothing to discard (#184).
 - Check numeric separators by inspecting each underscore's neighbours (#181).
 - Scan comment and string text in runs between delimiters (#179).
 - Skip escape validation for plain string literals (#177).

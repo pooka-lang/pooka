@@ -6,8 +6,10 @@
 //// keep those recovery decisions tied to useful source labels.
 
 import birdie
+import compiler/lexer/lexer
 import compiler/lexer/token
 import compiler/parser/parse_error
+import compiler/parser/parser
 import gleam/list
 import gleam/string
 import support
@@ -20,6 +22,15 @@ fn body_ids(body: String) -> List(String) {
 fn module_ids(declarations: String) -> List(String) {
   support.diagnostic_ids("module main\n\n" <> declarations <> "\n")
   |> list.filter(fn(id) { !string.starts_with(id, "analysis.") })
+}
+
+pub fn parser_keeps_documentation_when_filtering_tokens_without_eof_test() {
+  let source = "module main\n/// Kept\nmain() { Nil }"
+  let expected = lexer.lex(source).tokens |> parser.parse
+  let tokens = lexer.lex(source <> " // Dropped").tokens
+  let without_eof =
+    list.filter(tokens, fn(lexeme) { lexeme.token != token.EndOfFile })
+  assert parser.parse(without_eof) == expected
 }
 
 pub fn unexpected_token_test() {
