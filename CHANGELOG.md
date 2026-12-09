@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Skip disk-cache preparation when checking unsaved editor buffers (#174).
 - Reuse type-checking metadata when multiple modules import the same dependency (#172).
 - Skip the dependency graph traversal for independent functions (#168).
 - Skip unused-declaration reachability checks in public-only modules (#170).
@@ -88,6 +89,7 @@
 
 ### Performance
 
+- Skip disk-cache preparation when checking unsaved editor buffers (#174).
 - Restore compatible compiled Hex dependencies from the user cache after cleaning a workspace.
 
 - Allow up to eight parallel Erlang source jobs in the isolated native compiler.
@@ -149,6 +151,7 @@
 
 ### Performance
 
+- Skip disk-cache preparation when checking unsaved editor buffers (#174).
 - Ignore unrelated shell variables in ordinary build fingerprints while retaining compiler flags, executable resolution and conservative environment tracking for custom native commands and rebar scripts (#23).
 - Compile independent generated BEAM modules and native Erlang sources with bounded workers, retaining source-ordered diagnostics and isolated native compiler state (#27).
 - Batch native Erlang sources to avoid starting a compiler VM for every module, preserving first-file order, options and source diagnostics (#24).

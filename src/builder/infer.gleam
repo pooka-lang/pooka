@@ -277,7 +277,10 @@ fn infer_source(
               unify.imported_bindings(report.state, fn() {
                 captured_variables(report)
               }),
-              type_cache.interface(report),
+              case progress.cache {
+                "" -> []
+                _ -> type_cache.interface(report)
+              },
               report.functions
                 |> list.filter(fn(value) {
                   !string.starts_with(value.name.name, "_")
@@ -316,11 +319,16 @@ fn infer_source(
     True -> unify.track_members(state)
     False -> state
   }
-  let key =
-    type_cache.key(
-      source,
-      list.map(imports_metadata, fn(entry) { #(entry.0, entry.1.interface) }),
-    )
+  // Unsaved editor buffers are checked in memory. They cannot read or
+  // populate disk caches, so avoid preparing disk keys for them.
+  let key = case progress.cache {
+    "" -> None
+    _ ->
+      Some(type_cache.key(
+        source,
+        list.map(imports_metadata, fn(entry) { #(entry.0, entry.1.interface) }),
+      ))
+  }
   use environment <- result.try(imports(
     source,
     progress.available,
@@ -374,7 +382,11 @@ fn infer_source(
       })
     })
   let can_defer = progress.for_build && unify.can_defer_codegen(state)
-  let cached = type_cache.load(progress.cache, source.identity, key, can_defer)
+  let cached = case key {
+    Some(key) ->
+      type_cache.load(progress.cache, source.identity, key, can_defer)
+    None -> Error(Nil)
+  }
   let rebase = fn(cached: module_infer.Module) {
     module_infer.Module(
       ..cached,
@@ -421,8 +433,8 @@ fn infer_source(
       |> result.map(expression_digest)
     _, False -> Error(Nil)
   }
-  case diagnostic.has_errors(report.diagnostics) || result.is_ok(cached) {
-    False -> {
+  case key, cached, diagnostic.has_errors(report.diagnostics) {
+    Some(key), Error(Nil), False -> {
       // A cache hit rebases the saved local inference onto the current
       // imports. Keep only the state that survives that operation on disk.
       let local =
@@ -448,7 +460,7 @@ fn infer_source(
       }
       type_cache.enqueue(progress.writer, source.identity, key, full, trimmed)
     }
-    True -> Nil
+    _, _, _ -> Nil
   }
   let typed =
     TypedModule(
