@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Reduce filesystem work when writing build caches atomically (#186).
 - Reuse the lexer token list when parser setup has nothing to discard (#184).
 - Check numeric separators by inspecting each underscore's neighbours (#181).
 - Scan comment and string text in runs between delimiters (#179).
