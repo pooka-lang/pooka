@@ -337,10 +337,19 @@ fn block_comment(
   lex_loop(source, rest, end, [lexeme, ..lexemes], [error, ..errors])
 }
 
-fn scan_line(rest: String, size: Int) -> #(String, Int) {
-  case rest {
-    "" | "\n" <> _ | "\r" <> _ -> #(rest, size)
-    _ -> scan_line(drop_bytes(rest, 1), size + 1)
+fn scan_line(rest: String, prefix_size: Int) -> #(String, Int) {
+  let size = scan_text_bytes(bit_array.from_string(rest), False, 0)
+  #(drop_bytes(rest, size), prefix_size + size)
+}
+
+// Scan until the next ASCII delimiter before slicing the original text.
+// UTF-8 continuation bytes cannot be mistaken for one of these markers.
+fn scan_text_bytes(bytes: BitArray, quoted: Bool, size: Int) -> Int {
+  case bytes {
+    <<byte, rest:bits>>
+      if byte != 10 && byte != 13 && { !quoted || { byte != 34 && byte != 92 } }
+    -> scan_text_bytes(rest, quoted, size + 1)
+    _ -> size
   }
 }
 
@@ -396,7 +405,10 @@ fn scan_string(rest: String, size: Int) -> #(String, Int, StringEnd) {
           scan_string(after, size + 1 + string.byte_size(grapheme))
         Error(Nil) -> #("", size + 1, StringUnterminated)
       }
-    _ -> scan_string(drop_bytes(rest, 1), size + 1)
+    _ -> {
+      let text_size = scan_text_bytes(bit_array.from_string(rest), True, 0)
+      scan_string(drop_bytes(rest, text_size), size + text_size)
+    }
   }
 }
 

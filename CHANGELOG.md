@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Scan comment and string text in runs between delimiters (#179).
 - Skip escape validation for plain string literals (#177).
 - Scan ASCII identifiers without Unicode case conversion (#176).
 - Skip disk-cache preparation when checking unsaved editor buffers (#174).

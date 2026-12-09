@@ -297,6 +297,18 @@ pub fn three_kinds_of_comment_test() {
     ]
 }
 
+pub fn text_runs_keep_utf8_quotes_and_line_endings_test() {
+  let source = "// 🦉\r\n\"é\\\"字\"\rnext"
+  let lexed = lexer.lex(source)
+  let assert [comment, literal, name, _] = lexed.tokens
+  assert lexed.errors == []
+  assert comment.token == token.Comment(" 🦉")
+  assert literal.token == token.String("é\\\"字")
+  assert support.text_at(source, literal.span) == "\"é\\\"字\""
+  assert name.token == token.Name("next")
+  assert name.span.start.line == 3
+}
+
 pub fn comments_after_code_test() {
   assert support.tokens("let retries = 3 // Maximum attempts.")
     == [token.Let, token.Name("retries"), token.Equal, token.Int("3")]
