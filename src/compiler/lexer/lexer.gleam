@@ -12,6 +12,7 @@
 
 import compiler/lexer/lex_error.{type LexError}
 import compiler/lexer/token.{type Lexeme, type Token, Lexeme}
+import gleam/bit_array
 import gleam/int
 import gleam/list
 import gleam/result
@@ -259,93 +260,40 @@ fn lex_loop(
 
 fn name_token(text: String) -> Token {
   use <- result.lazy_unwrap(token.keyword(text))
-  case text, first_letter(text) {
+  case text, starts_with_uppercase(bit_array.from_string(text)) {
     "_", _ -> token.Underscore
-    _, Ok(letter) ->
-      case
-        string.uppercase(letter) == letter && string.lowercase(letter) != letter
-      {
-        True -> token.UpperName(text)
-        False -> token.Name(text)
-      }
-    _, Error(Nil) -> token.Name(text)
+    _, True -> token.UpperName(text)
+    _, False -> token.Name(text)
   }
 }
 
-fn first_letter(text: String) -> Result(String, Nil) {
-  case string.pop_grapheme(text) {
-    Ok(#("_", rest)) -> first_letter(rest)
-    Ok(#(letter, _)) -> Ok(letter)
-    Error(Nil) -> Error(Nil)
+// Identifier spelling only admits ASCII letters, digits and underscores.
+// Skip leading underscores before deciding whether a name is a type name.
+fn starts_with_uppercase(bytes: BitArray) -> Bool {
+  case bytes {
+    <<95, rest:bits>> -> starts_with_uppercase(rest)
+    <<byte, _:bits>> -> byte >= 65 && byte <= 90
+    _ -> False
   }
 }
 
-fn scan_name(rest: String, size: Int) -> #(String, Int) {
-  case rest {
-    "a" <> after
-    | "b" <> after
-    | "c" <> after
-    | "d" <> after
-    | "e" <> after
-    | "f" <> after
-    | "g" <> after
-    | "h" <> after
-    | "i" <> after
-    | "j" <> after
-    | "k" <> after
-    | "l" <> after
-    | "m" <> after
-    | "n" <> after
-    | "o" <> after
-    | "p" <> after
-    | "q" <> after
-    | "r" <> after
-    | "s" <> after
-    | "t" <> after
-    | "u" <> after
-    | "v" <> after
-    | "w" <> after
-    | "x" <> after
-    | "y" <> after
-    | "z" <> after
-    | "A" <> after
-    | "B" <> after
-    | "C" <> after
-    | "D" <> after
-    | "E" <> after
-    | "F" <> after
-    | "G" <> after
-    | "H" <> after
-    | "I" <> after
-    | "J" <> after
-    | "K" <> after
-    | "L" <> after
-    | "M" <> after
-    | "N" <> after
-    | "O" <> after
-    | "P" <> after
-    | "Q" <> after
-    | "R" <> after
-    | "S" <> after
-    | "T" <> after
-    | "U" <> after
-    | "V" <> after
-    | "W" <> after
-    | "X" <> after
-    | "Y" <> after
-    | "Z" <> after
-    | "0" <> after
-    | "1" <> after
-    | "2" <> after
-    | "3" <> after
-    | "4" <> after
-    | "5" <> after
-    | "6" <> after
-    | "7" <> after
-    | "8" <> after
-    | "9" <> after
-    | "_" <> after -> scan_name(after, size + 1)
-    _ -> #(rest, size)
+fn scan_name(rest: String, prefix_size: Int) -> #(String, Int) {
+  let size = name_bytes(bit_array.from_string(rest), 0)
+  #(drop_bytes(rest, size), prefix_size + size)
+}
+
+fn name_bytes(bytes: BitArray, size: Int) -> Int {
+  case bytes {
+    <<byte, rest:bits>>
+      if byte >= 65
+      && byte <= 90
+      || byte >= 97
+      && byte <= 122
+      || byte >= 48
+      && byte <= 57
+      || byte == 95
+    -> name_bytes(rest, size + 1)
+    _ -> size
   }
 }
 

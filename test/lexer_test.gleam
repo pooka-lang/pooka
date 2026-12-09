@@ -80,6 +80,19 @@ pub fn private_names_keep_their_case_test() {
     ]
 }
 
+pub fn identifier_ascii_boundaries_test() {
+  assert support.tokens("__Type _0Type Z9 a0 _z9 Aé")
+    == [
+      token.UpperName("__Type"),
+      token.Name("_0Type"),
+      token.UpperName("Z9"),
+      token.Name("a0"),
+      token.Name("_z9"),
+      token.UpperName("A"),
+      token.Unexpected("é"),
+    ]
+}
+
 pub fn bare_underscore_is_the_wildcard_test() {
   assert support.tokens("_ _x") == [token.Underscore, token.Name("_x")]
 }
