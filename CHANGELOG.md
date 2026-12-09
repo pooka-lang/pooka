@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Skip escape validation for plain string literals (#177).
 - Scan ASCII identifiers without Unicode case conversion (#176).
 - Skip disk-cache preparation when checking unsaved editor buffers (#174).
 - Reuse type-checking metadata when multiple modules import the same dependency (#172).
