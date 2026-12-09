@@ -405,7 +405,12 @@ fn escape_errors(
   content: String,
   offset: Int,
 ) -> List(LexError) {
-  escape_loop(source, content, offset, [])
+  // Ordinary text has no escape diagnostics. Avoid walking its graphemes
+  // a second time after finding the quoted span.
+  case string.contains(content, "\\") {
+    False -> []
+    True -> escape_loop(source, content, offset, [])
+  }
 }
 
 fn escape_loop(
