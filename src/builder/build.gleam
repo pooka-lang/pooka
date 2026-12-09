@@ -354,6 +354,38 @@ fn compile_project(
       Failure(Error(Nil), [project_error.to_diagnostic(error)])
     }),
   )
+  let paths = layout.erlang(checked.project.root, checked.project.name, mode)
+  let fingerprint = beam.build_fingerprint()
+  let reuse = simplifile.read_bits(paths.fingerprint) == Ok(fingerprint)
+  // A build for a dependency's entry point leaves the root's own output, its
+  // modules, application file and pruning, exactly as it was.
+  let owners = case include_root {
+    True -> list.append(checked.packages, [checked.project])
+    False -> checked.packages
+  }
+  let runtime_owners =
+    list.filter(owners, fn(owner) { owner.kind == dependency.Pooka })
+  // Runtime modules have no source dependencies. Cold builds can prepare
+  // them while type checking proceeds, with source errors reported first.
+  let build_root = checked.project.root
+  let start_runtime_early =
+    !reuse && runtime_owners != [] && !check.has_errors(checked)
+  use runtime_binaries <- beam.with_background(start_runtime_early, fn() {
+    list.map(runtime_owners, fn(owner) {
+      let owner_paths = layout.erlang(build_root, owner.name, mode)
+      let name = runtime.name(owner.name)
+      let cached = case reuse {
+        True -> read_cached_beam(owner_paths, name)
+        False -> Error(Nil)
+      }
+      let binary = case cached {
+        Ok(binary) -> Ok(binary)
+        Error(Nil) -> beam.runtime_binary_for(owner.name)
+      }
+      #(owner.name, binary)
+    })
+    |> dict.from_list
+  })
   use inferred <- result.try(case infer.preview_build(checked) {
     Ok(inferred) -> {
       case diagnostic.has_errors(inferred.diagnostics) {
@@ -377,9 +409,6 @@ fn compile_project(
       Failure(Ok(checked), [project_error.to_diagnostic(error)])
     }),
   )
-  let paths = layout.erlang(checked.project.root, checked.project.name, mode)
-  let fingerprint = beam.build_fingerprint()
-  let reuse = simplifile.read_bits(paths.fingerprint) == Ok(fingerprint)
   let available =
     inferred.modules
     |> list.map(fn(value) { #(value.identity, value.inferred) })
@@ -496,12 +525,6 @@ fn compile_project(
       }
     }),
   )
-  // A build for a dependency's entry point leaves the root's own output, its
-  // modules, application file and pruning, exactly as it was.
-  let owners = case include_root {
-    True -> list.append(checked.packages, [checked.project])
-    False -> checked.packages
-  }
   let needs_native_library =
     list.any(owners, fn(owner) { owner.kind != dependency.Pooka })
   use native_library <- with_native_library(
@@ -510,22 +533,13 @@ fn compile_project(
     checked,
   )
 
+  let prepared_runtimes = runtime_binaries()
   use runtimes <- result.try(
-    owners
-    |> list.filter(fn(owner) { owner.kind == dependency.Pooka })
-    |> list.try_map(fn(owner) {
-      let owner_paths = layout.erlang(checked.project.root, owner.name, mode)
+    list.try_map(runtime_owners, fn(owner) {
       let name = runtime.name(owner.name)
-      let cached = case reuse {
-        True -> read_cached_beam(owner_paths, name)
-        False -> Error(Nil)
-      }
+      let assert Ok(binary) = dict.get(prepared_runtimes, owner.name)
       use binary <- result.try(
-        case cached {
-          Ok(binary) -> Ok(binary)
-          Error(Nil) -> beam.runtime_binary_for(owner.name)
-        }
-        |> result.map_error(failure(checked, owner.root, _)),
+        binary |> result.map_error(failure(checked, owner.root, _)),
       )
       use Nil <- result.try(case native_library {
         "" -> Ok(Nil)

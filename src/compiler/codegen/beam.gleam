@@ -33,6 +33,16 @@ pub fn compile(forms: List(Term)) -> Result(BitArray, String)
 @external(erlang, "pooka_beam_ffi", "compile_jobs")
 pub fn compile_jobs(jobs: List(fn() -> Result(a, e))) -> Result(List(a), e)
 
+/// Keep independent runtime compilation alongside source inference. The
+/// callback may await the result once, or return early and let the scope join
+/// the worker.
+@external(erlang, "pooka_beam_ffi", "with_background")
+pub fn with_background(
+  background: Bool,
+  work: fn() -> a,
+  run: fn(fn() -> a) -> b,
+) -> b
+
 /// Render abstract forms as Erlang source for inspection; this does not make .erl
 /// files a required build artifact.
 ///

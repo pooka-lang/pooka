@@ -440,6 +440,12 @@ fn save_structure(
   checked: #(ast.Module, List(Diagnostic)),
 ) -> Nil
 
+/// Check whether source or project diagnostics already prevent a build.
+pub fn has_errors(report: Report) -> Bool {
+  diagnostic.has_errors(report.project_diagnostics)
+  || list.any(report.files, fn(file) { diagnostic.has_errors(file.diagnostics) })
+}
+
 pub fn diagnostics(report: Report) -> List(Diagnostic) {
   list.append(
     list.flat_map(report.files, fn(file) { file.diagnostics }),
