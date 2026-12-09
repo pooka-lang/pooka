@@ -717,17 +717,25 @@ fn take_suffix(source: String, rest: String, offset: Int) -> #(String, String) {
 }
 
 fn valid_separators(digits: String, radix: lex_error.Radix) -> Bool {
-  let digit_rules =
-    !string.starts_with(digits, "_")
-    && !string.ends_with(digits, "_")
-    && !string.contains(digits, "__")
-  case radix {
-    lex_error.Decimal ->
-      digit_rules
-      && list.all(["_.", "._", "_e", "e_", "_E", "E_", "-_", "+_"], fn(pair) {
-        !string.contains(digits, pair)
-      })
-    lex_error.Binary | lex_error.Octal | lex_error.Hexadecimal -> digit_rules
+  // Check only the neighbours of each underscore. An empty chunk catches
+  // leading, trailing or consecutive separators without another pass.
+  case string.split_once(digits, "_") {
+    Error(Nil) -> True
+    Ok(#("", _)) | Ok(#(_, "")) -> False
+    Ok(#(before, after)) -> {
+      let valid = case radix {
+        lex_error.Decimal -> {
+          let previous = slice_bytes(before, string.byte_size(before) - 1, 1)
+          case previous, after {
+            ".", _ | "e", _ | "E", _ | "-", _ | "+", _ -> False
+            _, "." <> _ | _, "e" <> _ | _, "E" <> _ -> False
+            _, _ -> True
+          }
+        }
+        lex_error.Binary | lex_error.Octal | lex_error.Hexadecimal -> True
+      }
+      valid && valid_separators(after, radix)
+    }
   }
 }
 

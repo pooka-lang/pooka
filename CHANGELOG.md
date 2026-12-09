@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Check numeric separators by inspecting each underscore's neighbours (#181).
 - Scan comment and string text in runs between delimiters (#179).
 - Skip escape validation for plain string literals (#177).
 - Scan ASCII identifiers without Unicode case conversion (#176).
