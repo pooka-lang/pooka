@@ -50,16 +50,17 @@ write_atomic(PathBinary, Text) ->
     case file:read_file(Path) of
         {ok, Text} -> {ok,nil};
         _ ->
-            Stage = Path ++ ".tmp-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive])),
-            case file:make_dir(Stage) of
-                ok ->
-                    Temporary = filename:join(Stage,"lock"),
+            Temporary = Path ++ ".tmp-" ++ os:getpid() ++ "-" ++ integer_to_list(erlang:unique_integer([positive])),
+            %% The exclusive open reserves the name without following an
+            %% existing file or link. Rename the closed file in place.
+            case file:open(Temporary,[write,binary,raw,exclusive]) of
+                {ok,File} ->
                     try
-                        ok = file:write_file(Temporary,Text),
+                        ok = try file:write(File,Text) after ok = file:close(File) end,
                         ok = file:rename(Temporary,Path),
                         {ok,nil}
                     catch Class:Reason -> {error,unicode:characters_to_binary(io_lib:format("~tp:~tp",[Class,Reason]))}
-                    after file:del_dir_r(Stage) end;
+                    after file:delete(Temporary) end;
                 {error,Reason} -> {error,unicode:characters_to_binary(file:format_error(Reason))}
             end
     end.

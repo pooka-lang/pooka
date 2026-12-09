@@ -24,6 +24,24 @@ import project/project
 import simplifile
 import support
 
+@external(erlang, "pooka_package_ffi", "write_atomic")
+fn write_atomic(path: String, data: String) -> Result(Nil, String)
+
+pub fn atomic_write_replaces_files_and_cleans_up_after_failed_rename_test() {
+  use directory <- support.with_directory("atomic_write")
+  let destination = directory <> "/cache"
+  assert write_atomic(destination, "first") == Ok(Nil)
+  assert write_atomic(destination, "second") == Ok(Nil)
+  assert simplifile.read(destination) == Ok("second")
+
+  let blocked = directory <> "/blocked"
+  support.write(blocked <> "/keep", "preserved")
+  let assert Error(_) = write_atomic(blocked, "replacement")
+  assert simplifile.read(blocked <> "/keep") == Ok("preserved")
+  let assert Ok(entries) = simplifile.read_directory(directory)
+  assert list.sort(entries, string.compare) == ["blocked", "cache"]
+}
+
 @external(erlang, "shipment_test_ffi", "run_escript")
 fn execute(
   script: String,
