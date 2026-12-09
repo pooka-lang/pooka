@@ -60,9 +60,19 @@ type Role {
   TestClient
 }
 
+type ImportMetadata {
+  ImportMetadata(
+    state: unify.State,
+    interface: List(String),
+    declarations: Dict(String, scheme.Scheme),
+    namespaces: Dict(String, Dict(String, scheme.Scheme)),
+  )
+}
+
 type Progress {
   Progress(
     available: Dict(String, TypedModule),
+    import_metadata: Dict(String, ImportMetadata),
     modules: List(TypedModule),
     state: unify.State,
     diagnostics: List(Diagnostic),
@@ -176,6 +186,7 @@ fn preview_with_cache(
   let initial =
     Progress(
       dict.new(),
+      dict.new(),
       [],
       state,
       check.diagnostics(checked),
@@ -253,15 +264,53 @@ fn infer_source(
     |> list.filter_map(fn(imported) {
       dict.get(progress.available, string.join(imported.module.segments, "/"))
     })
+  // Every importer observes the same dependency report during one traversal.
+  // Compute its cache signature and reachable bindings on first use.
+  let #(import_metadata, imports_metadata) =
+    list.map_fold(dependencies, progress.import_metadata, fn(known, dep) {
+      case dict.get(known, dep.identity) {
+        Ok(metadata) -> #(known, #(dep.identity, metadata))
+        Error(Nil) -> {
+          let report = dep.inferred
+          let metadata =
+            ImportMetadata(
+              unify.imported_bindings(report.state, fn() {
+                captured_variables(report)
+              }),
+              type_cache.interface(report),
+              report.functions
+                |> list.filter(fn(value) {
+                  !string.starts_with(value.name.name, "_")
+                })
+                |> list.map(fn(value) { #(value.name.name, value.scheme) })
+                |> dict.from_list,
+              report.externals
+                |> list.filter(fn(value) {
+                  !string.starts_with(value.name.name, "_")
+                })
+                |> list.map(fn(value) {
+                  #(
+                    value.name.name,
+                    value.functions
+                      |> list.map(fn(function) {
+                        #(function.name.name, function.scheme)
+                      })
+                      |> dict.from_list,
+                  )
+                })
+                |> dict.from_list,
+            )
+          #(
+            dict.insert(known, dep.identity, metadata),
+            #(dep.identity, metadata),
+          )
+        }
+      }
+    })
   let state =
     unify.module_state(
       source.identity,
-      list.map(dependencies, fn(dep) {
-        let report = dep.inferred
-        unify.imported_bindings(report.state, fn() {
-          captured_variables(report)
-        })
-      }),
+      list.map(imports_metadata, fn(entry) { entry.1.state }),
     )
   let state = case track_members {
     True -> unify.track_members(state)
@@ -270,11 +319,14 @@ fn infer_source(
   let key =
     type_cache.key(
       source,
-      list.map(dependencies, fn(dep) {
-        #(dep.identity, type_cache.interface(dep.inferred))
-      }),
+      list.map(imports_metadata, fn(entry) { #(entry.0, entry.1.interface) }),
     )
-  use environment <- result.try(imports(source, progress.available, state))
+  use environment <- result.try(imports(
+    source,
+    progress.available,
+    import_metadata,
+    state,
+  ))
   let state =
     list.fold(source.syntax.imports, state, fn(state, imported) {
       let identity = string.join(imported.module.segments, "/")
@@ -412,6 +464,7 @@ fn infer_source(
   }
   Ok(Progress(
     available,
+    import_metadata,
     [typed, ..progress.modules],
     report.state,
     list.append(progress.diagnostics, report.diagnostics),
@@ -441,45 +494,25 @@ fn captured_variables(report: module_infer.Module) {
 fn imports(
   source: module.SourceModule,
   available: Dict(String, TypedModule),
+  import_metadata: Dict(String, ImportMetadata),
   state: unify.State,
 ) -> Result(infer.Environment, PreviewError) {
   list.try_fold(source.syntax.imports, dict.new(), fn(environment, imported) {
     let identity = string.join(imported.module.segments, "/")
 
-    let namespaces = case dict.get(available, identity) {
-      Ok(target) ->
-        target.inferred.externals
-        |> list.filter(fn(value) { !string.starts_with(value.name.name, "_") })
-        |> list.map(fn(value) {
-          #(
-            value.name.name,
-            value.functions
-              |> list.map(fn(function) {
-                #(function.name.name, function.scheme)
-              })
-              |> dict.from_list,
-          )
-        })
-        |> dict.from_list
-      Error(Nil) -> dict.new()
-    }
-    use declarations <- result.try(case dict.get(available, identity) {
-      Ok(target) ->
-        Ok(
-          target.inferred.functions
-          |> list.filter(fn(value) { !string.starts_with(value.name.name, "_") })
-          |> list.map(fn(value) { #(value.name.name, value.scheme) })
-          |> dict.from_list,
-        )
-      Error(Nil) ->
-        Error(UnsupportedSource(
+    use metadata <- result.try(
+      dict.get(import_metadata, identity)
+      |> result.map_error(fn(_) {
+        UnsupportedSource(
           source.path,
           infer.Unsupported(
             imported.module.span,
             "unresolved module `" <> identity <> "`",
           ),
-        ))
-    })
+        )
+      }),
+    )
+    let ImportMetadata(declarations:, namespaces:, ..) = metadata
     use alias <- result.try(case imported.alias {
       Some(alias) -> Ok(alias.name)
       None ->
