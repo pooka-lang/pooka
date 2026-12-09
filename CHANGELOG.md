@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Scan ASCII identifiers without Unicode case conversion (#176).
 - Skip disk-cache preparation when checking unsaved editor buffers (#174).
 - Reuse type-checking metadata when multiple modules import the same dependency (#172).
 - Skip the dependency graph traversal for independent functions (#168).
