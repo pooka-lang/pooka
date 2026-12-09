@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Reuse type-checking metadata when multiple modules import the same dependency (#172).
 - Skip the dependency graph traversal for independent functions (#168).
 - Skip unused-declaration reachability checks in public-only modules (#170).
 - Overlap writing reusable type reports with build inference (#165).
