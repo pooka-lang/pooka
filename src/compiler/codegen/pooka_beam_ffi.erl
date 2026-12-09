@@ -11,7 +11,7 @@
 %%% ```
 
 -module(pooka_beam_ffi).
--export([compile/1, compile_jobs/1, compile_jobs/2, pretty/1, runtime_binary/0, runtime_binary_for/1, execute/4, execute_inherited/4, start_test_vm/1, stop_test_vm/1, execute_tests/3, abstract_forms/1, build_fingerprint/0, resource/1, valid_module/2,
+-export([compile/1, compile_jobs/1, compile_jobs/2, with_background/3, pretty/1, runtime_binary/0, runtime_binary_for/1, execute/4, execute_inherited/4, start_test_vm/1, stop_test_vm/1, execute_tests/3, abstract_forms/1, build_fingerprint/0, resource/1, valid_module/2,
          compile_foreign_erlang/1, run_foreign_compiler/3, discover_elixir_code_paths/0]).
 %% Translate the small Gleam forms.Term algebra into ordinary Erlang atoms, numbers, tuples
 %% and lists before compilation.
@@ -92,6 +92,35 @@ compile_job_results([{ok,Value}|Rest],Values) -> compile_job_results(Rest,[Value
 compile_job_results([{error,_}=Error|_],_) -> Error;
 compile_job_results([{compile_exception,Class,Reason,Stack}|_],_) ->
     erlang:raise(Class,Reason,Stack).
+
+%% Join the background result even if the build short-circuits. The callback
+%% chooses when to observe a failure so source diagnostics take precedence.
+with_background(false,Job,Run) -> Run(Job);
+with_background(true,Job,Run) ->
+    Ref = make_ref(),
+    {Pid,Monitor} = spawn_monitor(fun() ->
+        Result = try {ok,Job()} catch Class:Reason:Stack -> {exception,Class,Reason,Stack} end,
+        exit({Ref,Result})
+    end),
+    Await = fun() ->
+        receive
+            {'DOWN',Monitor,process,Pid,{Ref,{ok,Value}}} ->
+                put(Ref,joined),
+                Value;
+            {'DOWN',Monitor,process,Pid,{Ref,{exception,Class,Reason,Stack}}} ->
+                put(Ref,joined),
+                erlang:raise(Class,Reason,Stack);
+            {'DOWN',Monitor,process,Pid,Reason} ->
+                put(Ref,joined),
+                exit(Reason)
+        end
+    end,
+    try Run(Await) after
+        case erase(Ref) of
+            joined -> ok;
+            undefined -> receive {'DOWN',Monitor,process,Pid,_} -> ok end
+        end
+    end.
 
 pretty(Forms) -> unicode:characters_to_binary([erl_pp:form(decode(F)) || F <- Forms]).
 runtime_binary() ->

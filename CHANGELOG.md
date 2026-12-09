@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Compile package runtimes alongside type inference on clean builds (#188).
 - Reduce filesystem work when writing build caches atomically (#186).
 - Reuse the lexer token list when parser setup has nothing to discard (#184).
 - Check numeric separators by inspecting each underscore's neighbours (#181).
