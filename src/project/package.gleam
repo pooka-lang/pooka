@@ -20,7 +20,9 @@ import project/git
 import project/hex
 import project/lockfile
 import project/project.{type Project, Project}
-import project/project_error.{type ProjectError, DependencyProblem}
+import project/project_error.{
+  type ProjectError, DependencyProblem, HexFetchFailed,
+}
 import project/semver
 
 pub type Graph {
@@ -361,6 +363,8 @@ fn try_candidates(
     [candidate, ..rest] ->
       case run(candidate) {
         Ok(graph) -> Ok(graph)
+        // Trying a different version cannot resolve a failed registry request.
+        Error(HexFetchFailed(..)) as failure -> failure
         Error(error) -> try_candidates(rest, run, error)
       }
   }

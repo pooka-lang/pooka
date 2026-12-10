@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Report Hex registry request failures without trying older releases (#208).
 - Smoke-test packaged compilers with a published Hex dependency and a standalone escript export (#136).
 
 ### Performance

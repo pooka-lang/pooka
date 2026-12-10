@@ -23,7 +23,9 @@ import project/config
 import project/dependency as d
 import project/lockfile
 import project/project.{type Project, Project}
-import project/project_error.{type ProjectError, DependencyProblem}
+import project/project_error.{
+  type ProjectError, DependencyProblem, HexFetchFailed,
+}
 import project/project_name
 import project/semver
 
@@ -38,9 +40,9 @@ pub fn candidates(
   update: Bool,
   fetch: Fetch,
 ) -> Result(List(fn() -> Result(Project, ProjectError)), ProjectError) {
-  let problem = fn(text) {
-    DependencyProblem(filepath.join(root.root, "pooka.toml"), text)
-  }
+  let manifest = filepath.join(root.root, "pooka.toml")
+  let problem = DependencyProblem(manifest, _)
+  let fetch_failed = HexFetchFailed(manifest, _)
   let pinned =
     list.find_map(pins, fn(pin) {
       case pin.name == name, pin.origin {
@@ -85,7 +87,7 @@ pub fn candidates(
     _, _ -> {
       use body <- result.try(
         fetch("https://hex.pm/api/packages/" <> name)
-        |> result.map_error(problem),
+        |> result.map_error(fetch_failed),
       )
       use versions <- result.try(
         json.parse(bits_text(body), {
@@ -135,7 +137,7 @@ pub fn candidates(
                     <> "/releases/"
                     <> candidate.1,
                   )
-                  |> result.map_error(problem),
+                  |> result.map_error(fetch_failed),
                 )
                 release(root, name, candidate.1, bits_text(body))
               }

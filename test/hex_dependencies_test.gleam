@@ -127,6 +127,25 @@ pub fn resolver_backtracks_without_leaking_discarded_optional_constraints_test()
     == Ok("1.0.0")
 }
 
+pub fn hex_fetch_failures_stop_version_backtracking_test() {
+  use directory <- support.with_directory("hex fetch failure")
+  let app = root(directory, [requirement("shared", ">= 1.0.0")])
+  let newest =
+    "Hex HTTP 429 for https://hex.pm/api/packages/shared/releases/2.0.0"
+  let fetch = fn(url) {
+    case url {
+      "https://hex.pm/api/packages/shared" ->
+        Ok(bit_array.from_string(
+          "{\"releases\":[{\"version\":\"2.0.0\"},{\"version\":\"1.0.0\"}]}",
+        ))
+      "https://hex.pm/api/packages/shared/releases/2.0.0" -> Error(newest)
+      _ -> panic as "A fetch failure must not try an older Hex release"
+    }
+  }
+  let assert Error(error) = package.resolve_using(app, False, False, fetch)
+  assert project_error.to_diagnostic(error).conclusion == newest
+}
+
 pub fn unused_optional_dependencies_are_not_selected_test() {
   let a = candidate("a", "1.0.0", [d.Hex("unused", "~> 1.0", True)])
   let provider = fn(_root, _owner, _dep, _pins, _update) {
