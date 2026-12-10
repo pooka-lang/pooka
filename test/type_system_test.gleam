@@ -405,6 +405,20 @@ pub fn comparison_formatting_preserves_distinct_variables_test() {
     == #("List(a)", "a")
 }
 
+pub fn type_variables_are_collected_across_nested_types_test() {
+  let #(_, rigid, _) = unify.fresh_rigid("a", unify.new())
+  let variable = types.Variable(12)
+  let type_ =
+    types.FunctionType(
+      [types.ListType(variable), rigid],
+      types.ResultType(
+        types.TupleType([types.OptionType(types.Variable(34)), variable]),
+        types.Nominal("sample", "Marker", types.ClassKind, [types.Variable(56)]),
+      ),
+    )
+  assert types.variables(type_) == set.from_list([12, 34, 56])
+}
+
 // A written universal parameter is not an ordinary hole waiting for Int. It
 // can be referred to, but its promise cannot be narrowed by one use.
 pub fn rigid_variables_cannot_be_specialized_test() {

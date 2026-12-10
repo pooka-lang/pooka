@@ -58,13 +58,20 @@ pub type Type {
 /// fn(Variable(0)) -> List(Variable(1)) has variables {0,1}
 /// ```
 pub fn variables(value: Type) -> Set(Int) {
+  collect_variables(set.new(), value)
+}
+
+// Carry one set through the type so closed subtrees need no intermediate sets.
+fn collect_variables(found: Set(Int), value: Type) -> Set(Int) {
   case value {
-    Variable(id) -> set.from_list([id])
-    ListType(value) | OptionType(value) -> variables(value)
+    Variable(id) -> set.insert(found, id)
+    ListType(value) | OptionType(value) -> collect_variables(found, value)
     TupleType(elements) | Nominal(arguments: elements, ..) ->
-      variables_in(elements)
-    FunctionType(parameters, result) -> variables_in([result, ..parameters])
-    ResultType(value, error) -> variables_in([value, error])
+      list.fold(elements, found, collect_variables)
+    FunctionType(parameters, result) ->
+      list.fold(parameters, collect_variables(found, result), collect_variables)
+    ResultType(value, error) ->
+      collect_variables(collect_variables(found, value), error)
     RigidVariable(..)
     | IntType
     | FloatType
@@ -73,14 +80,8 @@ pub fn variables(value: Type) -> Set(Int) {
     | NilType
     | BitArrayType
     | PidType
-    | ErrorType -> set.new()
+    | ErrorType -> found
   }
-}
-
-fn variables_in(values: List(Type)) -> Set(Int) {
-  list.fold(values, set.new(), fn(found, value) {
-    set.union(found, variables(value))
-  })
 }
 
 /// Apply a supplied flexible-variable substitution structurally, leaving rigid
