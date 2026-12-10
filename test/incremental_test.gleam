@@ -15,8 +15,11 @@ import builder/build
 import builder/infer
 import builder/layout
 import builder/stamp
+import builder/type_cache
 import cli/command
+import compiler/analysis/module
 import compiler/codegen/beam
+import compiler/parser/ast
 import filepath
 import gleam/list
 import gleam/option.{None}
@@ -48,6 +51,34 @@ fn binaries(report: build.Report) {
       simplifile.read_bits(layout.beam(report.layout, name))
     #(name, bytes)
   })
+}
+
+pub fn type_cache_key_tracks_resolved_imports_and_filtered_test_declarations_test() {
+  let text = "module main\nimport helper\nmain() { helper.value() }"
+  let syntax = support.parse(text)
+  let assert [imported] = syntax.imports
+  let import_path =
+    ast.ModulePath(..imported.module, segments: ["lib", "helper"])
+  let resolved =
+    ast.Module(..syntax, imports: [ast.Import(..imported, module: import_path)])
+  let original = module.SourceModule("main", "src/main.pooka", syntax)
+  let qualified = module.SourceModule(..original, syntax: resolved)
+  assert type_cache.key(original, text, [])
+    != type_cache.key(qualified, text, [])
+  assert type_cache.key(original, text, [])
+    != type_cache.key(original, text <> "\n", [])
+
+  let text = "module sample_test\ntest \"sample\" { assert True }"
+  let syntax = support.parse(text)
+  let development =
+    module.SourceModule("sample.spec", "src/sample.spec.pooka", syntax)
+  let production =
+    module.SourceModule(
+      ..development,
+      syntax: ast.Module(..syntax, declarations: []),
+    )
+  assert type_cache.key(development, text, [])
+    != type_cache.key(production, text, [])
 }
 
 pub fn unchanged_build_reuses_the_whole_pipeline_and_preserves_artifacts_test() {
