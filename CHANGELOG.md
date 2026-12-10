@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Skip traversal for empty type substitutions and imported bindings (#190).
 - Compile package runtimes alongside type inference on clean builds (#188).
 - Reduce filesystem work when writing build caches atomically (#186).
 - Reuse the lexer token list when parser setup has nothing to discard (#184).

@@ -90,25 +90,40 @@ fn variables_in(values: List(Type)) -> Set(Int) {
 /// {0 -> Int} applied to List(Variable(0)) gives List(Int)
 /// ```
 pub fn replace(value: Type, replacements: Dict(Int, Type)) -> Type {
+  case dict.is_empty(replacements) {
+    True -> value
+    False -> replace_bound(value, replacements)
+  }
+}
+
+fn replace_bound(value: Type, replacements: Dict(Int, Type)) -> Type {
   case value {
     Variable(id) ->
       case dict.get(replacements, id) {
         Ok(value) -> value
         Error(Nil) -> value
       }
-    ListType(value) -> ListType(replace(value, replacements))
-    OptionType(value) -> OptionType(replace(value, replacements))
+    ListType(value) -> ListType(replace_bound(value, replacements))
+    OptionType(value) -> OptionType(replace_bound(value, replacements))
     TupleType(elements) ->
-      TupleType(list.map(elements, replace(_, replacements)))
+      TupleType(list.map(elements, replace_bound(_, replacements)))
     FunctionType(parameters, result) ->
       FunctionType(
-        list.map(parameters, replace(_, replacements)),
-        replace(result, replacements),
+        list.map(parameters, replace_bound(_, replacements)),
+        replace_bound(result, replacements),
       )
     ResultType(value, error) ->
-      ResultType(replace(value, replacements), replace(error, replacements))
+      ResultType(
+        replace_bound(value, replacements),
+        replace_bound(error, replacements),
+      )
     Nominal(module, name, kind, arguments) ->
-      Nominal(module, name, kind, list.map(arguments, replace(_, replacements)))
+      Nominal(
+        module,
+        name,
+        kind,
+        list.map(arguments, replace_bound(_, replacements)),
+      )
     RigidVariable(..)
     | IntType
     | FloatType
