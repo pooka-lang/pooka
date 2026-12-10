@@ -88,19 +88,6 @@ pub fn infer(
   state: unify.State,
   path: String,
 ) -> Result(Module, infer.Unsupported) {
-  use Nil <- result.try(
-    list.try_each(module.declarations, fn(value) {
-      case value {
-        ast.ClassDeclaration(_) -> Ok(Nil)
-        ast.ActorDeclaration(_) -> Ok(Nil)
-        ast.InterfaceDeclaration(_) -> Ok(Nil)
-        ast.EnumDeclaration(_) -> Ok(Nil)
-        ast.FunctionDeclaration(_)
-        | ast.ExternalDeclaration(_)
-        | ast.TestDeclaration(_) -> Ok(Nil)
-      }
-    }),
-  )
   let identity = class_infer.module_identity(path)
 
   let state = register_enums(module, identity, path, state)
@@ -150,6 +137,17 @@ pub fn infer(
         _ -> Error(Nil)
       }
     })
+  let classes =
+    list.filter_map(module.declarations, fn(declaration) {
+      case declaration {
+        ast.ActorDeclaration(actor) -> Ok(nominal.actor_class(actor))
+        ast.ClassDeclaration(class) -> Ok(class)
+        _ -> Error(Nil)
+      }
+    })
+  let functions_by_name =
+    list.group(functions, fn(function) { function.name.name })
+  let classes_by_name = list.group(classes, fn(class) { class.name.name })
   use initial <- result.try(
     list.try_fold(
       module.declarations,
@@ -195,42 +193,19 @@ pub fn infer(
       function_group.groups(class_infer.entities(module)),
       initial,
       fn(progress, group) {
-        let classes =
-          list.filter_map(module.declarations, fn(declaration) {
-            case declaration {
-              ast.ActorDeclaration(actor) -> {
-                let class = nominal.actor_class(actor)
-                case
-                  list.any(group, fn(entity) {
-                    entity.name.name == class.name.name
-                  })
-                {
-                  True -> Ok(class)
-                  False -> Error(Nil)
-                }
-              }
-              ast.ClassDeclaration(class) ->
-                case
-                  list.any(group, fn(entity) {
-                    entity.name.name == class.name.name
-                  })
-                {
-                  True -> Ok(class)
-                  False -> Error(Nil)
-                }
-              _ -> Error(Nil)
-            }
+        let group_classes =
+          declarations_in_group(group, classes, classes_by_name, fn(class) {
+            class.name.name
           })
-        case classes, group {
-          [], _ -> {
-            let originals =
-              list.filter(functions, fn(function) {
-                list.any(group, fn(entity) {
-                  entity.name.name == function.name.name
-                })
-              })
-            infer_group(originals, progress, path)
-          }
+        let originals =
+          declarations_in_group(
+            group,
+            functions,
+            functions_by_name,
+            fn(function) { function.name.name },
+          )
+        case group_classes, group {
+          [], _ -> infer_group(originals, progress, path)
           [class], [_] -> {
             use checked <- result.try(class_infer.check(
               class,
@@ -249,15 +224,8 @@ pub fn infer(
               ),
             )
           }
-          [_, ..], _ -> {
-            let originals =
-              list.filter(functions, fn(function) {
-                list.any(group, fn(entity) {
-                  entity.name.name == function.name.name
-                })
-              })
-            infer_nominal_group(classes, originals, progress, path)
-          }
+          [_, ..], _ ->
+            infer_nominal_group(group_classes, originals, progress, path)
         }
       },
     ),
@@ -317,6 +285,27 @@ pub fn infer(
       ),
     ),
   ))
+}
+
+// Independent declarations are single-member groups. Look those up directly
+// while keeping source order for mutually recursive components.
+fn declarations_in_group(
+  group: List(ast.Function),
+  declarations: List(a),
+  by_name: Dict(String, List(a)),
+  name: fn(a) -> String,
+) -> List(a) {
+  case group {
+    [entity] ->
+      dict.get(by_name, entity.name.name) |> result.unwrap([]) |> list.reverse
+    _ -> {
+      let names =
+        group |> list.map(fn(entity) { entity.name.name }) |> set.from_list
+      list.filter(declarations, fn(declaration) {
+        set.contains(names, name(declaration))
+      })
+    }
+  }
 }
 
 /// Decode and validate the callable contracts declared by a foreign namespace.
