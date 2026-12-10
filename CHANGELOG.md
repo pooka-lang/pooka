@@ -8,6 +8,7 @@
 
 ### Performance
 
+- Prepare saved type reports on the build cache writer (#167).
 - Hash source text for ordinary module analysis cache keys during builds (#202).
 - Collect free type variables in one set during type inference (#200).
 - Scan each build artifact directory once and index the filenames to keep (#198).

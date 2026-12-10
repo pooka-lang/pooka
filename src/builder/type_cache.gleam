@@ -197,11 +197,13 @@ pub type Writer
 @external(erlang, "pooka_analysis_cache_ffi", "with_writer")
 pub fn with_writer(cache: String, for_build: Bool, run: fn(Writer) -> a) -> a
 
+/// Prepare the saved report where it will be written. Build writers run the
+/// callback in their worker. Interactive checks still save synchronously.
 @external(erlang, "pooka_analysis_cache_ffi", "enqueue")
 pub fn enqueue(
   writer: Writer,
   identity: String,
   key: BitArray,
-  value: module_infer.Module,
-  trimmed: Option(#(module_infer.Module, BitArray)),
+  prepare: fn() ->
+    #(module_infer.Module, Option(#(module_infer.Module, BitArray))),
 ) -> Nil

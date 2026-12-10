@@ -444,28 +444,27 @@ fn infer_source(
     Some(key), Error(Nil), False -> {
       // A cache hit rebases the saved local inference onto the current
       // imports. Keep only the state that survives that operation on disk.
-      let local =
-        unify.rebase_module(
-          report.state,
-          unify.new(),
-          source.identity,
-          source.path,
-        )
-      let full = module_infer.Module(..report, state: local)
-      let trimmed = case can_defer, expression_key {
-        True, Ok(expression_key) ->
-          Some(#(
-            module_infer.Module(
-              ..full,
-              state: unify.for_import_cache(local, fn() {
-                captured_variables(report)
-              }),
-            ),
-            expression_key,
-          ))
-        _, _ -> None
-      }
-      type_cache.enqueue(progress.writer, source.identity, key, full, trimmed)
+      let identity = source.identity
+      let path = source.path
+      type_cache.enqueue(progress.writer, identity, key, fn() {
+        let local =
+          unify.rebase_module(report.state, unify.new(), identity, path)
+        let full = module_infer.Module(..report, state: local)
+        let trimmed = case can_defer, expression_key {
+          True, Ok(expression_key) ->
+            Some(#(
+              module_infer.Module(
+                ..full,
+                state: unify.for_import_cache(local, fn() {
+                  captured_variables(report)
+                }),
+              ),
+              expression_key,
+            ))
+          _, _ -> None
+        }
+        #(full, trimmed)
+      })
     }
     _, _, _ -> Nil
   }
