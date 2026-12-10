@@ -79,6 +79,7 @@ type Progress {
     cache: String,
     checked_modules: List(String),
     for_build: Bool,
+    source_texts: Dict(String, String),
     writer: type_cache.Writer,
   )
 }
@@ -183,6 +184,10 @@ fn preview_with_cache(
   )
   let state = unify.new()
   use writer <- type_cache.with_writer(cache, for_build)
+  let source_texts = case cache {
+    "" -> dict.new()
+    _ -> dict.from_list(list.map(files, fn(file) { #(file.path, file.source) }))
+  }
   let initial =
     Progress(
       dict.new(),
@@ -193,6 +198,7 @@ fn preview_with_cache(
       cache,
       [],
       for_build,
+      source_texts,
       writer,
     )
   use progress <- result.try(
@@ -321,11 +327,12 @@ fn infer_source(
   }
   // Unsaved editor buffers are checked in memory. They cannot read or
   // populate disk caches, so avoid preparing disk keys for them.
-  let key = case progress.cache {
-    "" -> None
-    _ ->
+  let key = case dict.get(progress.source_texts, source.path) {
+    Error(Nil) -> None
+    Ok(text) ->
       Some(type_cache.key(
         source,
+        text,
         list.map(imports_metadata, fn(entry) { #(entry.0, entry.1.interface) }),
       ))
   }
@@ -486,6 +493,7 @@ fn infer_source(
       Error(_) -> [source.identity, ..progress.checked_modules]
     },
     progress.for_build,
+    progress.source_texts,
     progress.writer,
   ))
 }

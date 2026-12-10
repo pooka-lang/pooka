@@ -12,7 +12,7 @@
 
 -module(pooka_analysis_cache_ffi).
 -export([key/2,load/4,enqueue/5,with_writer/3,load_details/1,structure_key/3,load_structure/3,save_structure/4]).
-key(Source,Imports) -> crypto:hash(sha256,term_to_binary({analysis_v1,pooka_beam_ffi:build_fingerprint(),Source,Imports},[deterministic])).
+key(Source,Imports) -> crypto:hash(sha256,term_to_binary({analysis_v2,pooka_beam_ffi:build_fingerprint(),Source,Imports},[deterministic])).
 path(Directory,Identity) ->
     Name=binary:encode_hex(crypto:hash(sha256,Identity),lowercase),
     filename:join(unicode:characters_to_list(Directory),binary_to_list(Name) ++ ".cache").

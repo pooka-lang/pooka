@@ -158,11 +158,26 @@ pub fn interface(value: module_infer.Module) -> List(String) {
 
 import gleam/option.{type Option, None, Some}
 
-@external(erlang, "pooka_analysis_cache_ffi", "key")
+/// Hash source text instead of serializing ordinary declarations. Imports
+/// can be rewritten by package resolution, so include their resolved form.
 pub fn key(
   source: module.SourceModule,
+  text: String,
   imports: List(#(String, List(String))),
-) -> BitArray
+) -> BitArray {
+  case string.ends_with(source.path, ".spec.pooka") {
+    // Production can filter out test declarations from identical source.
+    True -> digest_key(source, imports)
+    False ->
+      digest_key(
+        #(source.identity, source.path, text, source.syntax.imports),
+        imports,
+      )
+  }
+}
+
+@external(erlang, "pooka_analysis_cache_ffi", "key")
+fn digest_key(source: a, imports: List(#(String, List(String)))) -> BitArray
 
 @external(erlang, "pooka_analysis_cache_ffi", "load")
 pub fn load(
