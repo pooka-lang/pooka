@@ -1776,24 +1776,39 @@ fn check_primitive(
 /// echo has identity-like value flow and prints through the runtime helper
 /// ```
 pub fn core_environment(state: unify.State) -> #(Environment, unify.State) {
-  let #(a, state) = unify.fresh(state)
-  let #(b, state) = unify.fresh(state)
+  let assert #(monotype.Variable(first), state) = unify.fresh(state)
+  let assert #(monotype.Variable(second), state) = unify.fresh(state)
+  let a = monotype.Variable(first)
+  let b = monotype.Variable(second)
   let at = location.Span(location.start(), location.start())
+  // Each built-in quantifies its own fresh variables. No surrounding scope
+  // can capture them, so use the known quantifiers directly.
+  let binding = fn(body, variables) {
+    Binding(scheme.quantified(body, variables), at)
+  }
   let values = [
-    #("echo", monotype.FunctionType([a], a)),
-    #("Some", monotype.FunctionType([a], monotype.OptionType(a))),
-    #("None", monotype.OptionType(a)),
-    #("Ok", monotype.FunctionType([a], monotype.ResultType(a, b))),
-    #("Error", monotype.FunctionType([b], monotype.ResultType(a, b))),
+    #("echo", binding(monotype.FunctionType([a], a), [first])),
+    #(
+      "Some",
+      binding(monotype.FunctionType([a], monotype.OptionType(a)), [first]),
+    ),
+    #("None", binding(monotype.OptionType(a), [first])),
+    #(
+      "Ok",
+      binding(monotype.FunctionType([a], monotype.ResultType(a, b)), [
+        first,
+        second,
+      ]),
+    ),
+    #(
+      "Error",
+      binding(monotype.FunctionType([b], monotype.ResultType(a, b)), [
+        first,
+        second,
+      ]),
+    ),
   ]
-  #(
-    values
-      |> list.map(fn(value) {
-        #(value.0, Binding(scheme.generalize(value.1, [], state), at))
-      })
-      |> dict.from_list,
-    state,
-  )
+  #(dict.from_list(values), state)
 }
 
 type PatternReport {
