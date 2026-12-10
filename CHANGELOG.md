@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Scan each build artifact directory once and index the filenames to keep (#198).
 - Build the polymorphic built-in schemes from their known quantifiers (#195).
 - Index declarations for single-member inference groups (#194).
 - Limit the import collision index to names introduced by imports (#192).
