@@ -137,6 +137,9 @@ pub fn obsolete_modules_are_removed_without_touching_other_packages_test() {
   project(directory)
   support.write(directory <> "/src/old.pooka", "module old\nvalue() { 1 }")
   let assert Ok(first) = build.build(directory)
+  // Legacy sources are stale even when their corresponding module survives.
+  support.write(first.layout.ebin <> "/pooka@app@main.erl", "legacy")
+  support.write(first.layout.artifacts <> "/pooka@app@main.erl", "legacy")
   support.write(first.layout.ebin <> "/keep.txt", "unrelated")
   support.write(
     directory <> "/build/dev/erlang/dependency/ebin/other.beam",
@@ -153,6 +156,10 @@ pub fn obsolete_modules_are_removed_without_touching_other_packages_test() {
       second.layout,
       "pooka@app@old",
     ))
+    == Ok(False)
+  assert simplifile.is_file(second.layout.ebin <> "/pooka@app@main.erl")
+    == Ok(False)
+  assert simplifile.is_file(second.layout.artifacts <> "/pooka@app@main.erl")
     == Ok(False)
   assert simplifile.read(second.layout.ebin <> "/keep.txt") == Ok("unrelated")
   assert simplifile.read(

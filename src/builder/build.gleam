@@ -35,6 +35,7 @@ import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
 import gleam/result
+import gleam/set
 import gleam/string
 import project/dependency
 import project/lockfile
@@ -775,8 +776,6 @@ fn compile_project(
           ..list.append(own_names, foreign_names)
         ]),
       )
-      use Nil <- result.try(prune(local, paths.artifacts, [".erl"], []))
-      use Nil <- result.try(prune(local, paths.ebin, [".erl"], []))
       use Nil <- result.try(
         prune(local, paths.artifacts, [".abstr", ".beam.hash", ".codegen"], [
           runtime.name(local.project.name),
@@ -1262,6 +1261,11 @@ fn prune(
   current: List(String),
 ) -> Result(Nil, Failure) {
   let prefix = "pooka@" <> checked.project.name <> "@"
+  let retained =
+    list.flat_map(current, fn(name) {
+      list.map(extensions, fn(extension) { name <> extension })
+    })
+    |> set.from_list
   use entries <- result.try(case simplifile.read_directory(directory) {
     Ok(entries) -> Ok(entries)
     Error(simplifile.Enoent) -> Ok([])
@@ -1270,14 +1274,17 @@ fn prune(
   })
   list.try_each(entries, fn(entry) {
     let obsolete =
-      list.any(extensions, fn(extension) {
-        string.starts_with(entry, prefix)
-        && string.ends_with(entry, extension)
-        && !list.contains(
-          current,
-          string.drop_end(entry, string.length(extension)),
-        )
-      })
+      string.starts_with(entry, prefix)
+      && {
+        // Generated Erlang source is obsolete in every output directory.
+        string.ends_with(entry, ".erl")
+        || {
+          !set.contains(retained, entry)
+          && list.any(extensions, fn(extension) {
+            string.ends_with(entry, extension)
+          })
+        }
+      }
     case obsolete {
       False -> Ok(Nil)
       True ->
@@ -1297,7 +1304,7 @@ fn migrate_legacy(checked: check.Report) -> Result(Nil, Failure) {
     Error(error) ->
       Error(failure(checked, legacy, simplifile.describe_error(error)))
     Ok(False) -> {
-      use Nil <- result.try(prune(checked, legacy, [".beam", ".erl"], []))
+      use Nil <- result.try(prune(checked, legacy, [".beam"], []))
       use Nil <- result.try(
         case
           simplifile.delete_file(filepath.join(legacy, "pooka_runtime_ffi.beam"))
