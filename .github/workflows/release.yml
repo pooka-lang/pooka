@@ -79,7 +79,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name escript --dir downloaded
-      - name: Verify and run with Erlang only
+      - name: Verify and smoke-test with Erlang only and a fresh Hex cache
         run: node scripts/check-escript.mjs --package downloaded
       - name: Check the Unix PATH instructions
         if: runner.os != 'Windows'

@@ -24,6 +24,10 @@ jobs:
       - run: gleam build
       - run: python3 scripts/check-publish-prompt.py
       - run: gleam export escript
+      - name: Smoke-test the packaged compiler
+        run: |
+          node scripts/checksums.mjs write .
+          node scripts/check-escript.mjs --package .
       - run: python3 scripts/check-lsp.py ./pooka
       - run: gleam test
       - run: gleam format --check src test
