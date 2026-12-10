@@ -73,7 +73,7 @@ pub fn apply(report: Report) -> Result(Report, ProjectError) {
       ))
     }),
   )
-  check.check_project(report.project.root)
+  check.check_project_recovering(report.project.root)
 }
 
 fn unchanged(report: Report, change: Change) -> Result(Nil, ProjectError) {

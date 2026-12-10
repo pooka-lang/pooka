@@ -52,7 +52,8 @@ pub fn run(arguments: List(String), environment: Environment) -> Outcome {
   case unexpected {
     [] -> {
       let started = environment.clock()
-      let checked = check.check_project(environment.working_directory)
+      let checked =
+        check.check_project_recovering(environment.working_directory)
       let checked = case checked, list.contains(arguments, "--fix") {
         Ok(report), True -> fix.apply(report)
         _, _ -> checked

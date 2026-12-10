@@ -49,6 +49,30 @@ pub fn check_project(directory: String) -> Result(Report, ProjectError) {
   check_sources(directory, True)
 }
 
+/// Keep checking saved files when an independent declaration failed to parse.
+pub fn check_project_recovering(
+  directory: String,
+) -> Result(Report, ProjectError) {
+  use root <- result.try(project.find_root(directory))
+  use loaded <- result.try(project.load(root))
+  use graph <- result.try(package.resolve(loaded, True))
+  use report <- result.try(check_graph_with_overlays(
+    graph,
+    True,
+    dict.new(),
+    False,
+  ))
+  // Valid sources use the ordinary check path without a second resolution pass.
+  case
+    list.any(report.files, fn(file) {
+      file.lexed.errors != [] || file.parsed.errors != []
+    })
+  {
+    True -> check_graph_with_overlays(graph, True, dict.new(), True)
+    False -> Ok(report)
+  }
+}
+
 /// Check the production view of a package rather than executing or compiling its
 /// tests.
 ///
