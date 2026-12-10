@@ -30,6 +30,7 @@ pub type Action {
 
 pub type ProjectError {
   DependencyProblem(manifest: String, detail: String)
+  HexFetchFailed(manifest: String, detail: String)
 
   MissingProjectName
 
@@ -61,7 +62,7 @@ pub type ProjectError {
 
 pub fn id(error: ProjectError) -> String {
   case error {
-    DependencyProblem(..) -> "project.dependency"
+    DependencyProblem(..) | HexFetchFailed(..) -> "project.dependency"
     MissingProjectName -> "project.missing_name"
     UnexpectedArguments(..) -> "project.unexpected_arguments"
     InvalidProjectName(..) -> "project.invalid_name"
@@ -82,7 +83,7 @@ pub fn id(error: ProjectError) -> String {
 pub fn to_diagnostic(error: ProjectError) -> Diagnostic {
   let base = fn(title) { diagnostic.error(id(error), title) }
   case error {
-    DependencyProblem(manifest, detail) ->
+    DependencyProblem(manifest, detail) | HexFetchFailed(manifest, detail) ->
       base("invalid dependency graph")
       |> diagnostic.conclusion(detail)
       |> diagnostic.note("Declared in `" <> manifest <> "`.")

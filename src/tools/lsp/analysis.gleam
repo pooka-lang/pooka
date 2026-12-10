@@ -27,7 +27,8 @@ pub fn diagnostics(root: String, sources: List(#(String, String))) -> String {
     // A package can be edited before its first download. Check the root
     // sources even when the offline dependency graph is incomplete.
     use graph <- result.try(case package.resolve_offline(loaded) {
-      Error(project_error.DependencyProblem(_, detail)) as failure ->
+      Error(project_error.DependencyProblem(_, detail)) as failure
+      | Error(project_error.HexFetchFailed(_, detail)) as failure ->
         case string.contains(detail, "Run `pooka deps download`") {
           True -> Ok(package.Graph(loaded, [loaded]))
           False -> failure
