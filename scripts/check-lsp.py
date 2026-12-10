@@ -55,6 +55,46 @@ with tempfile.TemporaryDirectory(prefix="pooka lsp ") as directory:
         server.stdin.write(frame(method, params, request))
         server.stdin.flush()
 
+    def compare_saved_diagnostics(project, file, report, status):
+        """Compare editor diagnostics with check's structured output."""
+        text = file.read_bytes().decode()
+        checked = subprocess.run([binary, "check", "--json"], cwd=project,
+                                 capture_output=True, timeout=15)
+        assert checked.returncode == status, checked
+        diagnostics = json.loads(checked.stdout)["diagnostics"]
+
+        def position(at):
+            prefix = text.encode()[:at["byte_offset"]].decode()
+            return {
+                "line": prefix.count("\n"),
+                "character": len(prefix.rsplit("\n", 1)[-1].encode("utf-16-le")) // 2,
+            }
+
+        def source_range(location):
+            assert location["path"] == "src/main.pooka", location
+            return {edge: position(location[edge]) for edge in ("start", "end")}
+
+        expected = []
+        for diagnostic in diagnostics:
+            primary = next(label["location"] for label in diagnostic["labels"]
+                           if label["importance"] == "primary")
+            entry = {
+                "range": source_range(primary),
+                "severity": {"error": 1, "warning": 2, "notice": 3}[diagnostic["severity"]],
+                "data": {"code": diagnostic["id"]},
+                "message": "\n".join(filter(None, (diagnostic["title"], diagnostic["conclusion"]))),
+            }
+            related = [{"message": label["message"], "location": {
+                "uri": file.as_uri(), "range": source_range(label["location"]),
+            }} for label in diagnostic["labels"] if label["location"] != primary]
+            if related:
+                entry["relatedInformation"] = related
+            expected.append(entry)
+        key = lambda item: json.dumps(item, sort_keys=True)
+        assert sorted(expected, key=key) == sorted(report["diagnostics"], key=key), (
+            expected, report["diagnostics"],
+        )
+
     try:
         startup = frame("initialize", {"capabilities": {
             "workspace": {
@@ -880,6 +920,30 @@ with tempfile.TemporaryDirectory(prefix="pooka lsp ") as directory:
         assert edit["edits"][0]["newText"] == "import helper\n", edit
         send("textDocument/didClose", {"textDocument": {"uri": refresh_uri}})
         assert events.get(timeout=10)["params"]["diagnostics"] == []
+        # Compare the public diagnostics for saved files in a fresh project.
+        parity_project = Path(directory) / "diagnostic-parity"
+        (parity_project / "src").mkdir(parents=True)
+        (parity_project / "pooka.toml").write_text('name = "parity"\nversion = "1.0.0"\n')
+        (parity_project / "src/helper.pooka").write_text('module helper\nvalue() { "text" }\n')
+        parity_file = parity_project / "src/main.pooka"
+        parity_uri = parity_file.as_uri()
+        cases = [
+            ('module main\nfirst() -> Int { "🦌" }\nsecond() -> Int { True }\n', 1, [1, 1]),
+            ('module main\nimport helper\nmain() -> Int { let unused = 1\n helper.value() }\n', 1, [1, 2]),
+            ('module main\nmain() { Nil }\n', 0, []),
+        ]
+        for version, (text, status, severities) in enumerate(cases, 1):
+            parity_file.write_bytes(text.encode())
+            document = {"uri": parity_uri, "version": version}
+            if version == 1:
+                send("textDocument/didOpen", {"textDocument": {**document, "text": text}})
+            else:
+                send("textDocument/didChange", {"textDocument": document,
+                                               "contentChanges": [{"text": text}]})
+            report = events.get(timeout=15)["params"]
+            assert report["version"] == version and report["uri"] == parity_uri, report
+            assert sorted(d["severity"] for d in report["diagnostics"]) == severities, report
+            compare_saved_diagnostics(parity_project, parity_file, report, status)
         send("shutdown", request=3)
         assert events.get(timeout=10)["result"] is None
         send("exit")
