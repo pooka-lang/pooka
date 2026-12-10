@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Index declarations for single-member inference groups (#194).
 - Limit the import collision index to names introduced by imports (#192).
 - Skip traversal for empty type substitutions and imported bindings (#190).
 - Compile package runtimes alongside type inference on clean builds (#188).
