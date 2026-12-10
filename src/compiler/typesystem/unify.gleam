@@ -126,25 +126,37 @@ pub fn fresh(state: State) -> #(Type, State) {
 /// a := Int; apply(List(a)) -> List(Int)
 /// ```
 pub fn apply(value: Type, state: State) -> Type {
+  case dict.is_empty(state.bindings) {
+    True -> value
+    False -> apply_bound(value, state)
+  }
+}
+
+fn apply_bound(value: Type, state: State) -> Type {
   case value {
     monotype.Variable(id) ->
       case dict.get(state.bindings, id) {
-        Ok(binding) -> apply(binding.value, state)
+        Ok(binding) -> apply_bound(binding.value, state)
         Error(Nil) -> value
       }
-    monotype.ListType(value) -> monotype.ListType(apply(value, state))
-    monotype.OptionType(value) -> monotype.OptionType(apply(value, state))
+    monotype.ListType(value) -> monotype.ListType(apply_bound(value, state))
+    monotype.OptionType(value) -> monotype.OptionType(apply_bound(value, state))
     monotype.ResultType(value, error) ->
-      monotype.ResultType(apply(value, state), apply(error, state))
+      monotype.ResultType(apply_bound(value, state), apply_bound(error, state))
     monotype.TupleType(elements) ->
-      monotype.TupleType(list.map(elements, apply(_, state)))
+      monotype.TupleType(list.map(elements, apply_bound(_, state)))
     monotype.FunctionType(parameters, result) ->
       monotype.FunctionType(
-        list.map(parameters, apply(_, state)),
-        apply(result, state),
+        list.map(parameters, apply_bound(_, state)),
+        apply_bound(result, state),
       )
     monotype.Nominal(module, name, kind, arguments) ->
-      monotype.Nominal(module, name, kind, list.map(arguments, apply(_, state)))
+      monotype.Nominal(
+        module,
+        name,
+        kind,
+        list.map(arguments, apply_bound(_, state)),
+      )
     monotype.RigidVariable(..)
     | monotype.IntType
     | monotype.FloatType
@@ -1076,7 +1088,8 @@ pub fn imported_bindings(
   captures: fn() -> List(set.Set(Int)),
 ) -> State {
   case
-    dict.is_empty(state.classes)
+    !dict.is_empty(state.bindings)
+    && dict.is_empty(state.classes)
     && dict.is_empty(state.interfaces)
     && dict.is_empty(state.enums)
   {
