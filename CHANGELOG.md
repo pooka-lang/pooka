@@ -4,6 +4,7 @@
 
 ### Performance
 
+- Limit the import collision index to names introduced by imports (#192).
 - Skip traversal for empty type substitutions and imported bindings (#190).
 - Compile package runtimes alongside type inference on clean builds (#188).
 - Reduce filesystem work when writing build caches atomically (#186).

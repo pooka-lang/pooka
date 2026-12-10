@@ -15,53 +15,30 @@ import diagnostics/diagnostic.{type Diagnostic}
 import gleam/dict
 import gleam/list
 import gleam/option.{None, Some}
+import gleam/result
 import gleam/string
 import utilities/location
 
 pub fn check(module: ast.Module, path: String) -> List(Diagnostic) {
   let imported = list.flat_map(module.imports, bindings)
-  let declared = list.filter_map(module.declarations, ast.declaration_name)
-  let #(_, collisions) =
-    list.fold(
-      list.append(imported, declared),
-      #(dict.new(), []),
-      fn(state, name) {
-        let #(seen, diagnostics) = state
-        case dict.get(seen, name.name) {
-          Error(Nil) -> #(dict.insert(seen, name.name, name), diagnostics)
-          Ok(first) -> {
-            let is_import = list.any(imported, fn(value) { value == first })
-            case is_import {
-              False -> #(seen, diagnostics)
-              True -> {
-                let value =
-                  diagnostic.error(
-                    "analysis.import_collision",
-                    "import name collision",
-                  )
-                  |> diagnostic.primary(
-                    location.new(path, name.span),
-                    "`" <> name.name <> "` is introduced again here",
-                  )
-                  |> diagnostic.secondary(
-                    location.new(path, first.span),
-                    "first imported here",
-                  )
-                  |> diagnostic.conclusion(
-                    "The local name `"
-                    <> name.name
-                    <> "` is ambiguous in this module.",
-                  )
-                  |> diagnostic.help(
-                    "Give the import a distinct alias with `as`, or remove the conflicting import.",
-                  )
-                #(seen, [value, ..diagnostics])
-              }
-            }
-          }
-        }
-      },
-    )
+  let #(seen, import_collisions) =
+    list.fold(imported, #(dict.new(), []), fn(state, name) {
+      let #(seen, diagnostics) = state
+      case dict.get(seen, name.name) {
+        Error(Nil) -> #(dict.insert(seen, name.name, name), diagnostics)
+        Ok(first) -> #(seen, [collision(name, first, path), ..diagnostics])
+      }
+    })
+  // Only names introduced by imports can collide in this pass.
+  let declaration_collisions = case dict.is_empty(seen) {
+    True -> []
+    False ->
+      list.filter_map(module.declarations, fn(declaration) {
+        use name <- result.try(ast.declaration_name(declaration))
+        use first <- result.map(dict.get(seen, name.name))
+        collision(name, first, path)
+      })
+  }
   let private =
     list.flat_map(module.imports, fn(imported) {
       imported.items
@@ -85,7 +62,27 @@ pub fn check(module: ast.Module, path: String) -> List(Diagnostic) {
         }
       })
     })
-  list.append(list.reverse(collisions), private) |> diagnostic.sort
+  list.flatten([
+    list.reverse(import_collisions),
+    declaration_collisions,
+    private,
+  ])
+  |> diagnostic.sort
+}
+
+fn collision(name: ast.Name, first: ast.Name, path: String) -> Diagnostic {
+  diagnostic.error("analysis.import_collision", "import name collision")
+  |> diagnostic.primary(
+    location.new(path, name.span),
+    "`" <> name.name <> "` is introduced again here",
+  )
+  |> diagnostic.secondary(location.new(path, first.span), "first imported here")
+  |> diagnostic.conclusion(
+    "The local name `" <> name.name <> "` is ambiguous in this module.",
+  )
+  |> diagnostic.help(
+    "Give the import a distinct alias with `as`, or remove the conflicting import.",
+  )
 }
 
 fn bindings(imported: ast.Import) -> List(ast.Name) {
