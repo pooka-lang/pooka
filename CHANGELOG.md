@@ -44,6 +44,7 @@
 
 ### LSP
 
+- Suppress unused-import warnings on unresolved imports (#206).
 - Compare saved-file diagnostics with `pooka check --json` in CI (#135).
 - Check new project files before dependency downloads and refresh open buffers when dependencies become available.
 - Suggest the module that exports the member used in a qualified call such as `string.split`, including modules from direct dependencies.

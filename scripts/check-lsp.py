@@ -932,6 +932,8 @@ with tempfile.TemporaryDirectory(prefix="pooka lsp ") as directory:
             ('module main\nimport helper\nmain() -> Int { let unused = 1\n helper.value() }\n', 1, [1, 2]),
             ('module main\nimport helper\nmain() { let unused = 1\n helper.value() }\n'
              'let first = 1\nlet second = 2\n', 1, [1, 1, 2]),
+            ('module main\nimport missing\nmain() { Nil }\n', 1, [1]),
+            ('module main\nimport helper\nmain() { Nil }\n', 0, [2]),
             ('module main\nmain() { Nil }\n', 0, []),
         ]
         for version, (text, status, severities) in enumerate(cases, 1):

@@ -475,8 +475,59 @@ pub fn diagnostics(report: Report) -> List(Diagnostic) {
     list.flat_map(report.files, fn(file) { file.diagnostics }),
     report.project_diagnostics,
   )
+  |> suppress_unresolved_import_warnings(report, _)
   |> display_diagnostics(report, _)
   |> diagnostic.sort
+}
+
+// A missing module cannot establish which import bindings were available.
+fn suppress_unresolved_import_warnings(
+  report: Report,
+  diagnostics: List(Diagnostic),
+) -> List(Diagnostic) {
+  let missing =
+    report.project_diagnostics
+    |> list.filter(fn(value) { value.id == "module.unknown" })
+    |> list.flat_map(fn(value) {
+      list.filter_map(value.labels, fn(label) {
+        case label.importance {
+          diagnostic.Primary -> Ok(label.location)
+          diagnostic.Secondary -> Error(Nil)
+        }
+      })
+    })
+    |> set.from_list
+  case set.is_empty(missing) {
+    True -> diagnostics
+    False -> {
+      let unresolved =
+        report.files
+        |> list.flat_map(fn(file) {
+          list.filter_map(file.parsed.module.imports, fn(imported) {
+            let at = location.new(file.path, imported.module.span)
+            case set.contains(missing, at) {
+              True -> Ok(#(file.path, imported.span))
+              False -> Error(Nil)
+            }
+          })
+        })
+        |> list.group(fn(entry) { entry.0 })
+      list.filter(diagnostics, fn(value) {
+        case value.id {
+          "analysis.unused_import" | "analysis.unused_imported_name" ->
+            !list.any(value.labels, fn(label) {
+              let at = label.location
+              let imports = dict.get(unresolved, at.path) |> result.unwrap([])
+              list.any(imports, fn(entry) {
+                entry.1.start.byte_offset <= at.span.start.byte_offset
+                && entry.1.end.byte_offset >= at.span.end.byte_offset
+              })
+            })
+          _ -> True
+        }
+      })
+    }
+  }
 }
 
 pub fn sources(report: Report) -> Dict(String, String) {
