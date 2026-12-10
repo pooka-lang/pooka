@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Smoke-test packaged compilers with a published Hex dependency and a standalone escript export (#136).
+
 ### Performance
 
 - Hash source text for ordinary module analysis cache keys during builds (#202).

@@ -39,6 +39,15 @@ if (mode === '--package') {
 const metadata = readFileSync(new URL('../gleam.toml', import.meta.url), 'utf8');
 const version = /^version = "([^"]+)"/m.exec(metadata)[1];
 const root = mkdtempSync(join(process.env.RUNNER_TEMP ?? tmpdir(), 'pooka-release-'));
+// Keep registry and tool cache state inside the disposable workspace.
+if (!container) {
+  environment = { ...environment };
+  for (const name of ['HOME', 'USERPROFILE', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'LOCALAPPDATA', 'APPDATA']) {
+    const inherited = Object.keys(environment).find(key => key.toUpperCase() === name);
+    if (inherited) delete environment[inherited];
+    environment[name] = root;
+  }
+}
 const invoke = (values, cwd = root, executable = program, expected = 0) => {
   const file = container ? 'docker' : 'escript';
   const command = container
@@ -55,25 +64,33 @@ try {
   invoke(['not_a_command'], root, program, 1);
   invoke(['new', 'release_smoke']);
   const project = join(root, 'release_smoke');
-  // The compiler is released before the first stdlib Hex package. Keep the
-  // generated Hex declaration covered, then replace it through the real CLI
-  // with a local package. This also exercises dependency resolution on every
-  // platform without depending on registry availability.
   assert.match(readFileSync(join(project, 'pooka.toml'), 'utf8'), /^pooka_stdlib = ">= 0\.1\.0 and <= 1\.0\.0"$/m);
-  const library = join(root, 'stdlib_fixture');
-  mkdirSync(join(library, 'src/pooka'), { recursive: true });
-  writeFileSync(join(library, 'pooka.toml'), 'name = "pooka_stdlib"\nversion = "0.1.0"\n');
-  writeFileSync(join(library, 'src/pooka/release_probe.pooka'), 'module release_probe\nanswer() -> Int { 42 }\n');
-  invoke(['add', 'pooka_stdlib', '--path', library], project);
+  let dependencyImport;
+  let dependencyValue;
+  if (mode === '--package') {
+    // Test the generated Hex constraint with the shipped artifact and a fresh cache.
+    invoke(['deps', 'download'], project);
+    dependencyImport = 'pooka/list';
+    dependencyValue = 'list.length([42]) + 41';
+  } else {
+    // Emulated targets exercise the compiler without relying on registry access.
+    const library = join(root, 'stdlib_fixture');
+    mkdirSync(join(library, 'src/pooka'), { recursive: true });
+    writeFileSync(join(library, 'pooka.toml'), 'name = "pooka_stdlib"\nversion = "0.1.0"\n');
+    writeFileSync(join(library, 'src/pooka/release_probe.pooka'), 'module release_probe\nanswer() -> Int { 42 }\n');
+    invoke(['add', 'pooka_stdlib', '--path', library], project);
+    dependencyImport = 'pooka/release_probe';
+    dependencyValue = 'release_probe.answer()';
+  }
   writeFileSync(join(project, 'src/main.pooka'), `module main
 
-import pooka/release_probe
+import ${dependencyImport}
 
 class Box(value: a) {
   get() -> a { value }
 }
 
-answer() -> Int { Box(release_probe.answer()).get() }
+answer() -> Int { Box(${dependencyValue}).get() }
 
 main() { echo #(answer(), "α🐇") }
 `);
@@ -93,7 +110,11 @@ test "generic classes preserve Unicode strings" {
   assert.ok(invoke(['run'], project).includes('#(42, "α🐇")'));
   assert.match(invoke(['test'], project), /2 tests, 2 passed/);
   invoke(['export', 'escript'], project);
-  assert.ok(invoke([], project, join(project, 'build/release_smoke')).includes('#(42, "α🐇")'));
+  const exported = join(root, 'release_smoke_export');
+  copyFileSync(join(project, 'build/release_smoke'), exported);
+  if (process.platform !== 'win32') chmodSync(exported, 0o755);
+  rmSync(project, { recursive: true, force: true });
+  assert.ok(invoke([], root, exported).includes('#(42, "α🐇")'));
   console.log('Compiler release smoke checks passed');
 } finally {
   rmSync(root, { recursive: true, force: true });
