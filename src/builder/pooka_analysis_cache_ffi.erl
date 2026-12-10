@@ -11,7 +11,7 @@
 %%% ```
 
 -module(pooka_analysis_cache_ffi).
--export([key/2,load/4,enqueue/5,with_writer/3,load_details/1,structure_key/3,load_structure/3,save_structure/4]).
+-export([key/2,load/4,enqueue/4,with_writer/3,load_details/1,structure_key/3,load_structure/3,save_structure/4]).
 key(Source,Imports) -> crypto:hash(sha256,term_to_binary({analysis_v2,pooka_beam_ffi:build_fingerprint(),Source,Imports},[deterministic])).
 path(Directory,Identity) ->
     Name=binary:encode_hex(crypto:hash(sha256,Identity),lowercase),
@@ -47,7 +47,7 @@ load_details(Details) ->
         {ok,State}
     catch _:_ -> {error,nil} end.
 
-%% A single writer overlaps serialization and filesystem work with inference.
+%% A single writer overlaps report preparation, encoding and writes with inference.
 %% Limit the number of pending reports so a large project cannot queue every
 %% module's type state. The cache is optional even if the writer exits early.
 with_writer(<<>>,_,Run) -> Run(no_writer);
@@ -68,21 +68,22 @@ with_writer(Cache,true,Run) ->
         flush_writer(Ref)
     end.
 
-enqueue(no_writer,_,_,_,_) -> nil;
-enqueue({sync,Cache},Identity,Key,Value,Trimmed) ->
+enqueue(no_writer,_,_,_) -> nil;
+enqueue({sync,Cache},Identity,Key,Prepare) ->
+    {Value,Trimmed} = Prepare(),
     save(Cache,Identity,Key,Value,Trimmed);
-enqueue({async,Pid,Monitor,Ref}=Writer,Identity,Key,Value,Trimmed) ->
+enqueue({async,Pid,Monitor,Ref}=Writer,Identity,Key,Prepare) ->
     case get(Ref) of
         stopped -> nil;
         Count when Count < 8 ->
-            Pid ! {Ref,save,Identity,Key,Value,Trimmed},
+            Pid ! {Ref,save,Identity,Key,Prepare},
             put(Ref,Count+1),
             nil;
         Count ->
             receive
                 {Ref,written} ->
                     put(Ref,Count-1),
-                    enqueue(Writer,Identity,Key,Value,Trimmed);
+                    enqueue(Writer,Identity,Key,Prepare);
                 {'DOWN',Monitor,process,Pid,_}=Down ->
                     self() ! Down,
                     put(Ref,stopped),
@@ -92,8 +93,12 @@ enqueue({async,Pid,Monitor,Ref}=Writer,Identity,Key,Value,Trimmed) ->
 
 write_loop(Cache,Parent,Ref,Owner) ->
     receive
-        {Ref,save,Identity,Key,Value,Trimmed} ->
-            save(Cache,Identity,Key,Value,Trimmed),
+        {Ref,save,Identity,Key,Prepare} ->
+            %% Cache failures must never drop an acknowledgement or stop inference.
+            _ = try
+                {Value,Trimmed} = Prepare(),
+                save(Cache,Identity,Key,Value,Trimmed)
+            catch _:_ -> nil end,
             Parent ! {Ref,written},
             write_loop(Cache,Parent,Ref,Owner);
         {Ref,stop} -> ok;
