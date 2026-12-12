@@ -1634,12 +1634,22 @@ pub fn infer_function(
   path: String,
 ) -> Result(Inferred, Unsupported) {
   let #(core, state) = core_environment(state)
+  infer_function_with_core(function, dict.merge(core, environment), state, path)
+}
+
+/// Infer a function with the built-ins already in its module environment.
+pub fn infer_function_with_core(
+  function: ast.Function,
+  environment: Environment,
+  state: unify.State,
+  path: String,
+) -> Result(Inferred, Unsupported) {
   callable(
     function.parameters,
     function.return_type,
     function.body,
     function.span,
-    dict.merge(core, environment),
+    environment,
     state,
     path,
     Context(None, None, Ordinary, dict.new(), None, False),

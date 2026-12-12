@@ -11,6 +11,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import builder/nif
+import builder/type_cache.{type Writer}
 import compiler/analysis/module
 import compiler/compiler.{type Checked}
 import compiler/lexer/lexer
@@ -126,12 +127,13 @@ pub fn check_graph_from_snapshot(
     False -> "prod"
   }
   let cache = filepath.join(graph.root.root, "build/structure/" <> mode)
+  use writer <- type_cache.with_writer(cache, True)
   check_graph_sources(
     graph,
     include_tests,
     dict.new(),
     False,
-    Some(cache),
+    Some(#(cache, writer)),
     source_bytes,
   )
 }
@@ -150,7 +152,7 @@ fn check_graph_sources(
   include_tests: Bool,
   overlays: Dict(String, String),
   editor: Bool,
-  cache: Option(String),
+  cache: Option(#(String, Writer)),
   source_bytes: Dict(String, BitArray),
 ) -> Result(Report, ProjectError) {
   let loaded = graph.root
@@ -402,7 +404,7 @@ fn check_file(
   source_path: String,
   overlays: Dict(String, String),
   editor: Bool,
-  cache: Option(String),
+  cache: Option(#(String, Writer)),
   source_bytes: Dict(String, BitArray),
 ) -> Result(Checked, ProjectError) {
   let absolute = filepath.join(project.root, file.path)
@@ -431,8 +433,8 @@ fn check_file(
         include_tests,
         editor && include_tests,
       )
-    Some(directory) ->
-      check_build_source(directory, source_path, source, include_tests)
+    Some(#(directory, writer)) ->
+      check_build_source(directory, writer, source_path, source, include_tests)
   })
 }
 
@@ -440,6 +442,7 @@ fn check_file(
 /// still runs against the currently visible exports, and editors use real tokens.
 fn check_build_source(
   cache: String,
+  writer: Writer,
   path: String,
   source: String,
   include_tests: Bool,
@@ -460,7 +463,7 @@ fn check_build_source(
       let checked = compiler.check_structure(path, source, include_tests, False)
       case checked.lexed.errors, checked.parsed.errors {
         [], [] ->
-          save_structure(cache, path, key, #(
+          save_structure(writer, path, key, #(
             checked.parsed.module,
             checked.structural_diagnostics,
           ))
@@ -481,9 +484,9 @@ fn load_structure(
   key: BitArray,
 ) -> Result(#(ast.Module, List(Diagnostic)), Nil)
 
-@external(erlang, "pooka_analysis_cache_ffi", "save_structure")
+@external(erlang, "pooka_analysis_cache_ffi", "enqueue_structure")
 fn save_structure(
-  directory: String,
+  writer: Writer,
   path: String,
   key: BitArray,
   checked: #(ast.Module, List(Diagnostic)),

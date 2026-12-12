@@ -59,8 +59,10 @@ write_atomic(PathBinary, Text) ->
                         ok = try file:write(File,Text) after ok = file:close(File) end,
                         ok = file:rename(Temporary,Path),
                         {ok,nil}
-                    catch Class:Reason -> {error,unicode:characters_to_binary(io_lib:format("~tp:~tp",[Class,Reason]))}
-                    after file:delete(Temporary) end;
+                    catch Class:Reason ->
+                        _ = file:delete(Temporary),
+                        {error,unicode:characters_to_binary(io_lib:format("~tp:~tp",[Class,Reason]))}
+                    end;
                 {error,Reason} -> {error,unicode:characters_to_binary(file:format_error(Reason))}
             end
     end.

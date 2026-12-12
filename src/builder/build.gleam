@@ -22,7 +22,6 @@ import builder/stamp
 import compiler/analysis/resolve
 import compiler/codegen/beam
 import compiler/codegen/erlang
-import compiler/codegen/forms
 import compiler/compiler
 import compiler/lexer/lexer
 import compiler/parser/ast
@@ -264,15 +263,20 @@ fn build_cached(
 
       let report = cache_view(report)
       case snapshot {
-        Ok(before) ->
-          case stamp.snapshot(graph, layout.mode_name(mode)) {
-            Ok(after) if before == after -> {
-              let _ = write_cached(cache_path, after.key, packages, report)
+        Error(_) -> Ok(report)
+        Ok(before) -> {
+          // Inputs and outputs are independent once artifact staging finishes.
+          use output <- beam.with_background(True, fn() {
+            snapshot_outputs(packages)
+          })
+          case stamp.snapshot(graph, layout.mode_name(mode)), output() {
+            Ok(after), Ok(outputs) if before == after -> {
+              let _ = write_cached(cache_path, after.key, outputs, report)
               Ok(report)
             }
-            _ -> Ok(report)
+            _, _ -> Ok(report)
           }
-        Error(_) -> Ok(report)
+        }
       }
     }
   }
@@ -333,11 +337,16 @@ fn read_cached(
   packages: List(String),
 ) -> Result(Report, Nil)
 
+type OutputSnapshot
+
+@external(erlang, "pooka_incremental_ffi", "snapshot_outputs")
+fn snapshot_outputs(packages: List(String)) -> Result(OutputSnapshot, Nil)
+
 @external(erlang, "pooka_incremental_ffi", "write_report")
 fn write_cached(
   path: String,
   key: BitArray,
-  packages: List(String),
+  outputs: OutputSnapshot,
   report: Report,
 ) -> Result(Nil, Nil)
 
@@ -492,7 +501,9 @@ fn compile_project(
         CompileArtifact(run) -> Ok(run)
       }
     })
-  let assert Ok(built) = beam.compile_jobs(jobs)
+  // Lowering and BEAM compilation are CPU work. File writers retain the
+  // smaller default window.
+  let assert Ok(built) = beam.compile_jobs_bounded(jobs, 8)
   let #(_, outcomes) =
     list.map_fold(work, built, fn(built, value) {
       case value {
@@ -654,6 +665,9 @@ fn compile_project(
         list.filter(artifacts, fn(a) {
           string.starts_with(a.name, "pooka@" <> local.project.name <> "@")
         })
+      let fresh_beams = simplifile.is_directory(paths.ebin) == Ok(False)
+      let fresh_artifacts =
+        simplifile.is_directory(paths.artifacts) == Ok(False)
       let own_names = list.map(selected, fn(a) { a.name })
       let foreign_names = list.map(foreign, fn(value) { value.0 })
       use Nil <- result.try(
@@ -688,14 +702,17 @@ fn compile_project(
             use Nil <- result.try(write_artifact_bits(
               layout.beam(paths, artifact.name),
               artifact.binary,
+              !fresh_beams,
             ))
             use Nil <- result.try(write_artifact_bits(
               layout.abstract_forms(paths, artifact.name),
               artifact.abstract,
+              !fresh_artifacts,
             ))
             use Nil <- result.try(write_artifact_bits(
               beam_hash_path(paths, artifact.name),
               stamp.digest(artifact.binary),
+              !fresh_artifacts,
             ))
             case artifact.codegen_key {
               Some(key) ->
@@ -938,10 +955,8 @@ fn compile_artifact(
   {
     Error(errors) -> LoweringFailure(errors)
     Ok(generated) -> {
-      let abstract = beam.abstract_forms(generated.forms)
-      case
-        compile_module(target, generated.name, generated.forms, abstract, reuse)
-      {
+      let #(prepared, abstract) = beam.prepare_forms(generated.forms)
+      case compile_module(target, generated.name, prepared, abstract, reuse) {
         Error(detail) -> BeamFailure(module.path, detail)
         Ok(#(binary, compiled)) ->
           CompiledArtifact(Artifact(
@@ -1190,7 +1205,7 @@ fn preview_failure(error: infer.PreviewError) -> Failure {
 fn compile_module(
   paths: layout.Layout,
   name: String,
-  forms: List(forms.Term),
+  forms: beam.PreparedForms,
   abstract: BitArray,
   reuse: Bool,
 ) -> Result(#(BitArray, Bool), String) {
@@ -1204,7 +1219,7 @@ fn compile_module(
   case cached {
     Ok(binary) -> Ok(#(binary, False))
     Error(Nil) ->
-      beam.compile(forms) |> result.map(fn(binary) { #(binary, True) })
+      beam.compile_prepared(forms) |> result.map(fn(binary) { #(binary, True) })
   }
 }
 
@@ -1237,7 +1252,7 @@ fn write_bits(
   path: String,
   contents: BitArray,
 ) -> Result(Nil, Failure) {
-  write_artifact_bits(path, contents)
+  write_artifact_bits(path, contents, True)
   |> result.map_error(fn(error) {
     failure(checked, error.0, simplifile.describe_error(error.1))
   })
@@ -1246,8 +1261,9 @@ fn write_bits(
 fn write_artifact_bits(
   path: String,
   contents: BitArray,
+  compare_existing: Bool,
 ) -> Result(Nil, #(String, simplifile.FileError)) {
-  case simplifile.read_bits(path) == Ok(contents) {
+  case compare_existing && simplifile.read_bits(path) == Ok(contents) {
     True -> Ok(Nil)
     False ->
       simplifile.write_bits(path, contents)

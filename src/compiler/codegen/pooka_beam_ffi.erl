@@ -11,7 +11,7 @@
 %%% ```
 
 -module(pooka_beam_ffi).
--export([compile/1, compile_jobs/1, compile_jobs/2, with_background/3, pretty/1, runtime_binary/0, runtime_binary_for/1, execute/4, execute_inherited/4, start_test_vm/1, stop_test_vm/1, execute_tests/3, abstract_forms/1, build_fingerprint/0, resource/1, valid_module/2,
+-export([compile/1, prepare_forms/1, compile_prepared/1, compile_jobs/1, compile_jobs/2, with_background/3, pretty/1, runtime_binary/0, runtime_binary_for/1, execute/4, execute_inherited/4, start_test_vm/1, stop_test_vm/1, execute_tests/3, abstract_forms/1, build_fingerprint/0, resource/1, valid_module/2,
          compile_foreign_erlang/1, run_foreign_compiler/3, discover_elixir_code_paths/0]).
 %% Translate the small Gleam forms.Term algebra into ordinary Erlang atoms, numbers, tuples
 %% and lists before compilation.
@@ -33,7 +33,14 @@ decode({sequence, Elements}) -> [decode(E) || E <- Elements].
 %%
 %% Abstract format: https://www.erlang.org/doc/apps/erts/absform.html#module-declarations-and-forms
 compile(Forms) ->
-    case compile:forms([decode(F) || F <- Forms],
+    compile_prepared([decode(F) || F <- Forms]).
+
+prepare_forms(Forms) ->
+    Decoded = [decode(F) || F <- Forms],
+    {Decoded,term_to_binary(Decoded)}.
+
+compile_prepared(Forms) ->
+    case compile:forms(Forms,
                        [binary, return_errors, return_warnings, debug_info, no_auto_import]) of
         {ok, _, Beam} -> {ok, Beam};
         {ok, _, Beam, _Warnings} -> {ok, Beam};
@@ -354,7 +361,7 @@ build_fingerprint() ->
     
     
     
-    term_to_binary({pooka_build_v2, erlang:system_info(otp_release),
+    term_to_binary({pooka_build_v3, erlang:system_info(otp_release),
                    erlang:system_info(version), compile:module_info(md5),
                    ?MODULE:module_info(md5),compiler_hashes(),os:getenv("ERL_COMPILER_OPTIONS")}).
 
@@ -364,13 +371,30 @@ build_fingerprint() ->
 compiler_hashes() ->
     case persistent_term:get({?MODULE, compiler_hashes}, undefined) of
         undefined ->
-            _ = application:load(pooka),
-            Modules = case application:get_key(pooka,modules) of {ok,Ms} -> lists:sort(Ms); _ -> [?MODULE] end,
-            Hashes = [{M,case code:get_object_code(M) of {M,B,_} -> crypto:hash(sha256,B); error -> missing end} || M <- Modules],
+            Hashes = compiler_inputs(),
             persistent_term:put({?MODULE, compiler_hashes}, Hashes),
             Hashes;
         Hashes -> Hashes
     end.
+%% An installed escript already contains every compiler module in one file.
+%% Fall back to the module hashes when running from separate BEAM files.
+compiler_inputs() ->
+    Path = unicode:characters_to_binary(code:which(?MODULE)),
+    case pooka_incremental_ffi:enclosing_archive(Path) of
+        {ok,Path} -> module_hashes();
+        {ok,Archive} ->
+            case file:read_file(Archive) of
+                {ok,Bytes} -> {escript,crypto:hash(sha256,Bytes)};
+                {error,_} -> module_hashes()
+            end;
+        {error,nil} -> module_hashes()
+    end.
+
+module_hashes() ->
+    _ = application:load(pooka),
+    Modules = case application:get_key(pooka,modules) of {ok,Ms} -> lists:sort(Ms); _ -> [?MODULE] end,
+    [{M,case code:get_object_code(M) of {M,B,_} -> crypto:hash(sha256,B); error -> missing end} || M <- Modules].
+
 resource(Term) -> unicode:characters_to_binary(io_lib:format("~tp.~n", [decode(Term)])).
 
 valid_module(Binary, Name) ->
