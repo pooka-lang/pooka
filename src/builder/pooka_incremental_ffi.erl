@@ -10,21 +10,29 @@
 %%% ```
 
 -module(pooka_incremental_ffi).
--export([snapshot/2, read_report/3, write_report/4, foreign/3, native/6, digest/1, load_codegen/2, save_codegen/3, enclosing_archive/1, fingerprinted_environment/2]).
+-export([snapshot/2, snapshot_with_sources/2, read_report/3, write_report/4, foreign/3, native/6, digest/1, load_codegen/2, save_codegen/3, enclosing_archive/1, fingerprinted_environment/2]).
 -include_lib("kernel/include/file.hrl").
 
 %% Hash the package inputs used to decide whether its prior build can be reused.
-snapshot({graph,Root,Packages},Mode) ->
+snapshot(Graph,Mode) ->
+    case snapshot(Graph,Mode,false) of
+        {ok,{Key,_}} -> {ok,Key};
+        Error -> Error
+    end.
+
+snapshot_with_sources(Graph,Mode) -> snapshot(Graph,Mode,true).
+
+snapshot({graph,Root,Packages},Mode,KeepSources) ->
     try
         Projects = maps:from_list([{element(3,P),P} || P <- Packages]),
         Applications = maps:from_list([{application_name(P),chars(element(2,P))} || P <- Packages]),
         Toolchain = toolchain(),
-        InputSets = maps:map(fun(_,P) ->
+        Inputs = maps:map(fun(_,P) ->
             IsRoot = element(3,P) =:= element(3,Root),
-            Paths = inputs(P,IsRoot andalso Mode =:= <<"dev">>,Applications,
-                           chars(element(2,Root)),Toolchain),
-            Paths
+            inputs(P,IsRoot andalso Mode =:= <<"dev">>,Applications,
+                   chars(element(2,Root)),Toolchain,KeepSources)
         end,Projects),
+        InputSets = maps:map(fun(_, {Files,_}) -> Files end,Inputs),
         Own = maps:map(fun(Name,P) -> digest({P,Mode,Toolchain,project_environment(P),maps:get(Name,InputSets)}) end,Projects),
         
         
@@ -39,7 +47,8 @@ snapshot({graph,Root,Packages},Mode) ->
             [F || F={Path,_,_} <- maps:get(Name,InputSets), foreign_input(P,Path)],
             [{element(2,D),proplists:get_value(element(2,D),Keys)} || D <- element(5,P),maps:is_key(element(2,D),Projects)]})}
             || {Name,P} <- lists:sort(maps:to_list(Projects))],
-        {ok,{snapshot,digest({incremental_v1,Root,Mode,Keys}),Keys,Foreign}}
+        Sources = maps:from_list(lists:append([Data || {_,Data} <- maps:values(Inputs)])),
+        {ok,{{snapshot,digest({incremental_v1,Root,Mode,Keys}),Keys,Foreign},Sources}}
     catch _:_ -> {error,nil} end.
 
 foreign_input(P,Path) ->
@@ -52,7 +61,7 @@ foreign_input(P,Path) ->
 
 %% Collect relevant package configuration and source inputs, including pooka.toml.
 %% Generated output is not a source substitute.
-inputs(P,Tests,Applications,Workspace,Toolchain) ->
+inputs(P,Tests,Applications,Workspace,Toolchain,KeepSources) ->
     Root = chars(element(2,P)),
     %% Evaluate dynamic configuration before reading source trees: a script may
     %% generate sources or choose include paths. Its returned value is an input.
@@ -62,7 +71,17 @@ inputs(P,Tests,Applications,Workspace,Toolchain) ->
     end,
     Directories = ["src","lib","config","ffi","include","priv"] ++ case Tests of true -> ["test"]; false -> [] end,
     Config = ["pooka.toml","gleam.toml","rebar.config","rebar.config.script","mix.exs","mix.lock","manifest.toml"],
-    Files = lists:append([tree(filename:join(Root,D)) || D <- Directories]) ++
+    Scanned = lists:append([tree(filename:join(Root,D), KeepSources andalso
+                               (D =:= "src" orelse D =:= "test")) || D <- Directories]),
+    {Files0,SourceBytes} = case KeepSources of
+        false -> {Scanned,[]};
+        true ->
+            lists:mapfoldl(fun
+                ({source, Entry = {Path,_,_}, Bytes}, Found) -> {Entry,[{Path,Bytes}|Found]};
+                (Entry, Found) -> {Entry,Found}
+            end, [], Scanned)
+    end,
+    Files = Files0 ++
             native_tree(filename:join(Root,"native")) ++
             lists:append([tree(filename:join(Root,C)) || C <- Config]),
     
@@ -71,7 +90,7 @@ inputs(P,Tests,Applications,Workspace,Toolchain) ->
     Sources = [chars(Path) || {Path,_,_} <- Files, filename:extension(chars(Path)) =:= ".erl"],
     Includes = cached_includes(Sources,IncludeDirs,Defines,Applications,Files,
                                Root,Workspace,Toolchain),
-    lists:usort(Files ++ Includes ++ [{unicode:characters_to_binary(filename:join(Root, "$resolved_rebar_config")), configuration, digest(ResolvedConfig)}]).
+    {lists:usort(Files ++ Includes ++ [{unicode:characters_to_binary(filename:join(Root, "$resolved_rebar_config")), configuration, digest(ResolvedConfig)}]), SourceBytes}.
 
 cached_includes([],_,_,_,_,_,_,_) -> [];
 cached_includes(Sources,Dirs,Defines,Apps,Files,Root,Workspace,Toolchain) ->
@@ -313,16 +332,22 @@ native_output(Name) -> lists:member(Name,["target","zig-out","build","_build"]).
 
 
 
-tree(Path) ->
+tree(Path) -> tree(Path,false).
+
+tree(Path,KeepSources) ->
     case file:read_link_info(Path) of
         {error,enoent} -> [{unicode:characters_to_binary(Path),missing,<<>>}];
         {ok,#file_info{type=directory}} ->
             {ok,Names} = file:list_dir(Path),
             [{unicode:characters_to_binary(Path),directory,<<>>} |
-             lists:append([tree(filename:join(Path,N)) || N <- lists:sort(Names)])];
+             lists:append([tree(filename:join(Path,N),KeepSources) || N <- lists:sort(Names)])];
         {ok,#file_info{type=regular,mode=Mode}} ->
             {ok,Bytes} = file:read_file(Path),
-            [{unicode:characters_to_binary(Path),Mode band 8#777,digest(Bytes)}];
+            Entry = {unicode:characters_to_binary(Path),Mode band 8#777,digest(Bytes)},
+            case KeepSources andalso filename:extension(Path) =:= ".pooka" of
+                true -> [{source,Entry,Bytes}];
+                false -> [Entry]
+            end;
         _ -> erlang:error(uncacheable_path)
     end.
 

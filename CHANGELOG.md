@@ -8,6 +8,7 @@
 
 ### Performance
 
+- Reuse the source bytes read during the initial build snapshot (#213).
 - Prepare saved type reports on the build cache writer (#167).
 - Hash source text for ordinary module analysis cache keys during builds (#202).
 - Collect free type variables in one set during type inference (#200).

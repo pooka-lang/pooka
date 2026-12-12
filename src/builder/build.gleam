@@ -230,7 +230,8 @@ fn build_cached(
   cache_name: String,
   include_root: Bool,
 ) -> Result(Report, Failure) {
-  let snapshot = stamp.snapshot(graph, layout.mode_name(mode))
+  let inputs = stamp.snapshot_with_sources(graph, layout.mode_name(mode))
+  let snapshot = result.map(inputs, fn(input) { input.0 })
   let paths = layout.erlang(graph.root.root, graph.root.name, mode)
   let packages =
     list.map(graph.packages, fn(p) {
@@ -257,6 +258,7 @@ fn build_cached(
         graph,
         mode,
         snapshot,
+        result.unwrap(result.map(inputs, fn(input) { input.1 }), dict.new()),
         include_root,
       ))
 
@@ -343,14 +345,12 @@ fn compile_project(
   graph: package.Graph,
   mode: layout.Mode,
   snapshot: Result(stamp.Snapshot, Nil),
+  source_bytes: Dict(String, BitArray),
   include_root: Bool,
 ) -> Result(Report, Failure) {
   let include_tests = mode == layout.Development
   use checked <- result.try(
-    case mode {
-      layout.Development -> check.check_graph(graph, True)
-      layout.Production -> check.check_graph(graph, False)
-    }
+    check.check_graph_from_snapshot(graph, include_tests, source_bytes)
     |> result.map_error(fn(error) {
       Failure(Error(Nil), [project_error.to_diagnostic(error)])
     }),
