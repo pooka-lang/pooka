@@ -21,6 +21,7 @@ import compiler/analysis/module
 import compiler/codegen/beam
 import compiler/parser/ast
 import filepath
+import gleam/dict
 import gleam/list
 import gleam/option.{None}
 import gleam/string
@@ -79,6 +80,20 @@ pub fn type_cache_key_tracks_resolved_imports_and_filtered_test_declarations_tes
     )
   assert type_cache.key(development, text, [])
     != type_cache.key(production, text, [])
+}
+
+pub fn build_snapshot_retains_the_bytes_it_fingerprinted_test() {
+  use directory <- support.with_directory("snapshot_sources")
+  setup(directory)
+  let path = filepath.join(directory, "src/main.pooka")
+  let assert Ok(project) = project.load(directory)
+  let assert Ok(graph) = package.resolve(project, False)
+  let assert Ok(#(before, sources)) = stamp.snapshot_with_sources(graph, "prod")
+  assert stamp.snapshot(graph, "prod") == Ok(before)
+  assert dict.get(sources, filepath.join(graph.root.root, "src/main.pooka"))
+    == Ok(<<"module main\nmain() { echo 42 }\n":utf8>>)
+  support.write(path, "module main\nmain() { echo 43 }\n")
+  assert stamp.snapshot(graph, "prod") != Ok(before)
 }
 
 pub fn unchanged_build_reuses_the_whole_pipeline_and_preserves_artifacts_test() {

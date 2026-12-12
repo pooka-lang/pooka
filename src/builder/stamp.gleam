@@ -10,7 +10,7 @@
 
 // SPDX-License-Identifier: Apache-2.0
 
-import gleam/dict
+import gleam/dict.{type Dict}
 import gleam/result
 import project/package.{type Graph}
 
@@ -29,6 +29,14 @@ pub type Snapshot {
 /// ```
 @external(erlang, "pooka_incremental_ffi", "snapshot")
 pub fn snapshot(graph: Graph, mode: String) -> Result(Snapshot, Nil)
+
+/// Keep the same bytes used for the initial fingerprint available to source
+/// checking. The final snapshot still rereads files to detect concurrent edits.
+@external(erlang, "pooka_incremental_ffi", "snapshot_with_sources")
+pub fn snapshot_with_sources(
+  graph: Graph,
+  mode: String,
+) -> Result(#(Snapshot, Dict(String, BitArray)), Nil)
 
 pub fn package_key(snapshot: Result(Snapshot, Nil), name: String) -> BitArray {
   snapshot

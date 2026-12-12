@@ -18,6 +18,7 @@ import compiler/parser/ast
 import compiler/parser/parser
 import diagnostics/diagnostic.{type Diagnostic}
 import filepath
+import gleam/bit_array
 import gleam/dict.{type Dict}
 import gleam/list
 import gleam/option.{type Option, None, Some}
@@ -112,12 +113,27 @@ pub fn check_graph(
   graph: package.Graph,
   include_tests: Bool,
 ) -> Result(Report, ProjectError) {
+  check_graph_from_snapshot(graph, include_tests, dict.new())
+}
+
+pub fn check_graph_from_snapshot(
+  graph: package.Graph,
+  include_tests: Bool,
+  source_bytes: Dict(String, BitArray),
+) -> Result(Report, ProjectError) {
   let mode = case include_tests {
     True -> "dev"
     False -> "prod"
   }
   let cache = filepath.join(graph.root.root, "build/structure/" <> mode)
-  check_graph_sources(graph, include_tests, dict.new(), False, Some(cache))
+  check_graph_sources(
+    graph,
+    include_tests,
+    dict.new(),
+    False,
+    Some(cache),
+    source_bytes,
+  )
 }
 
 pub fn check_graph_with_overlays(
@@ -126,7 +142,7 @@ pub fn check_graph_with_overlays(
   overlays: Dict(String, String),
   editor: Bool,
 ) -> Result(Report, ProjectError) {
-  check_graph_sources(graph, include_tests, overlays, editor, None)
+  check_graph_sources(graph, include_tests, overlays, editor, None, dict.new())
 }
 
 fn check_graph_sources(
@@ -135,6 +151,7 @@ fn check_graph_sources(
   overlays: Dict(String, String),
   editor: Bool,
   cache: Option(String),
+  source_bytes: Dict(String, BitArray),
 ) -> Result(Report, ProjectError) {
   let loaded = graph.root
   use groups <- result.try(
@@ -185,6 +202,7 @@ fn check_graph_sources(
             overlays,
             editor,
             cache,
+            source_bytes,
           )
         }),
       )
@@ -385,12 +403,19 @@ fn check_file(
   overlays: Dict(String, String),
   editor: Bool,
   cache: Option(String),
+  source_bytes: Dict(String, BitArray),
 ) -> Result(Checked, ProjectError) {
   let absolute = filepath.join(project.root, file.path)
   use source <- result.try(
     case dict.get(overlays, absolute) {
       Ok(source) -> Ok(source)
-      Error(_) -> simplifile.read(absolute)
+      Error(_) ->
+        case dict.get(source_bytes, absolute) {
+          Ok(bytes) ->
+            bit_array.to_string(bytes)
+            |> result.map_error(fn(_) { simplifile.NotUtf8 })
+          Error(Nil) -> simplifile.read(absolute)
+        }
     }
     |> result.map_error(project_error.FileSystemFailed(
       project_error.ReadingFile,
