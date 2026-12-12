@@ -8,6 +8,7 @@
 
 ### Performance
 
+- Stage generated module artifacts in parallel on cold builds (#215).
 - Reuse the source bytes read during the initial build snapshot (#213).
 - Prepare saved type reports on the build cache writer (#167).
 - Hash source text for ordinary module analysis cache keys during builds (#202).

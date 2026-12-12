@@ -681,37 +681,45 @@ fn compile_project(
           )
           |> result.map_error(failure(local, local.project.root, _))
       })
-      use Nil <- result.try(
-        list.try_each(selected, fn(artifact) {
-          case artifact.generated {
-            False -> Ok(Nil)
-            True -> {
-              use Nil <- result.try(write_bits(
-                local,
-                layout.beam(paths, artifact.name),
-                artifact.binary,
-              ))
-              use Nil <- result.try(write_bits(
-                local,
-                layout.abstract_forms(paths, artifact.name),
-                artifact.abstract,
-              ))
-              use Nil <- result.try(write_bits(
-                local,
-                beam_hash_path(paths, artifact.name),
-                stamp.digest(artifact.binary),
-              ))
-              case artifact.codegen_key {
-                Some(key) ->
-                  save_codegen(codegen_path(paths, artifact.name), key, #(
-                    stamp.digest(artifact.abstract),
-                    artifact.tests,
-                  ))
-                None -> Nil
-              }
-              Ok(Nil)
+      let stage = fn(artifact: Artifact) {
+        case artifact.generated {
+          False -> Ok(Nil)
+          True -> {
+            use Nil <- result.try(write_artifact_bits(
+              layout.beam(paths, artifact.name),
+              artifact.binary,
+            ))
+            use Nil <- result.try(write_artifact_bits(
+              layout.abstract_forms(paths, artifact.name),
+              artifact.abstract,
+            ))
+            use Nil <- result.try(write_artifact_bits(
+              beam_hash_path(paths, artifact.name),
+              stamp.digest(artifact.binary),
+            ))
+            case artifact.codegen_key {
+              Some(key) ->
+                save_codegen(codegen_path(paths, artifact.name), key, #(
+                  stamp.digest(artifact.abstract),
+                  artifact.tests,
+                ))
+              None -> Nil
             }
+            Ok(Nil)
           }
+        }
+      }
+      use Nil <- result.try(
+        case reuse {
+          True -> list.try_each(selected, stage)
+          False ->
+            selected
+            |> list.map(fn(artifact) { fn() { stage(artifact) } })
+            |> beam.compile_jobs
+            |> result.map(fn(_) { Nil })
+        }
+        |> result.map_error(fn(error) {
+          failure(local, error.0, simplifile.describe_error(error.1))
         }),
       )
       use Nil <- result.try(case dict.get(runtimes, local.project.name) {
@@ -1229,13 +1237,21 @@ fn write_bits(
   path: String,
   contents: BitArray,
 ) -> Result(Nil, Failure) {
+  write_artifact_bits(path, contents)
+  |> result.map_error(fn(error) {
+    failure(checked, error.0, simplifile.describe_error(error.1))
+  })
+}
+
+fn write_artifact_bits(
+  path: String,
+  contents: BitArray,
+) -> Result(Nil, #(String, simplifile.FileError)) {
   case simplifile.read_bits(path) == Ok(contents) {
     True -> Ok(Nil)
     False ->
       simplifile.write_bits(path, contents)
-      |> result.map_error(fn(error) {
-        failure(checked, path, simplifile.describe_error(error))
-      })
+      |> result.map_error(fn(error) { #(path, error) })
   }
 }
 
