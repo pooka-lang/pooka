@@ -148,6 +148,10 @@ pub fn infer(
   let functions_by_name =
     list.group(functions, fn(function) { function.name.name })
   let classes_by_name = list.group(classes, fn(class) { class.name.name })
+  // Built-in schemes are instantiated on use, so share them across
+  // all the declaration groups in this module.
+  let #(core, state) = infer.core_environment(state)
+  let environment = dict.merge(core, environment)
   use initial <- result.try(
     list.try_fold(
       module.declarations,
@@ -475,7 +479,7 @@ fn infer_group_from(
   use #(state, reports, diagnostics) <- result.try(
     list.try_fold(group, #(state, dict.new(), []), fn(acc, function) {
       let #(state, reports, diagnostics) = acc
-      use report <- result.try(infer.infer_function(
+      use report <- result.try(infer.infer_function_with_core(
         function,
         locals,
         state,

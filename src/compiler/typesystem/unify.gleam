@@ -737,6 +737,16 @@ pub fn settle_primitives(
   state: State,
   finalized: set.Set(Int),
 ) -> #(State, List(Diagnostic)) {
+  case state.primitives {
+    [] -> #(state, [])
+    [_, ..] -> settle_pending_primitives(state, finalized)
+  }
+}
+
+fn settle_pending_primitives(
+  state: State,
+  finalized: set.Set(Int),
+) -> #(State, List(Diagnostic)) {
   let domains =
     list.fold(state.primitives, dict.new(), fn(found, requirement) {
       case apply(requirement.value, state) {
