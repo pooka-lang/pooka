@@ -23,6 +23,15 @@ import compiler/codegen/forms.{type Term}
 @external(erlang, "pooka_beam_ffi", "compile")
 pub fn compile(forms: List(Term)) -> Result(BitArray, String)
 
+pub type PreparedForms
+
+/// Decode the forms once for the saved abstract term and the OTP compiler.
+@external(erlang, "pooka_beam_ffi", "prepare_forms")
+pub fn prepare_forms(forms: List(Term)) -> #(PreparedForms, BitArray)
+
+@external(erlang, "pooka_beam_ffi", "compile_prepared")
+pub fn compile_prepared(forms: PreparedForms) -> Result(BitArray, String)
+
 /// Compile independent artifact jobs with bounded concurrency. Results and
 /// the first failure retain source order, even when workers finish differently.
 /// All active workers finish before the result is returned.
@@ -32,6 +41,13 @@ pub fn compile(forms: List(Term)) -> Result(BitArray, String)
 /// ```
 @external(erlang, "pooka_beam_ffi", "compile_jobs")
 pub fn compile_jobs(jobs: List(fn() -> Result(a, e))) -> Result(List(a), e)
+
+/// Compile with a caller-provided upper bound, limited by online schedulers.
+@external(erlang, "pooka_beam_ffi", "compile_jobs")
+pub fn compile_jobs_bounded(
+  jobs: List(fn() -> Result(a, e)),
+  maximum: Int,
+) -> Result(List(a), e)
 
 /// Keep independent runtime compilation alongside source inference. The
 /// callback may await the result once, or return early and let the scope join

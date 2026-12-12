@@ -10,7 +10,7 @@
 %%% ```
 
 -module(pooka_incremental_ffi).
--export([snapshot/2, snapshot_with_sources/2, read_report/3, write_report/4, foreign/3, native/6, digest/1, load_codegen/2, save_codegen/3, enclosing_archive/1, fingerprinted_environment/2]).
+-export([snapshot/2, snapshot_with_sources/2, read_report/3, write_report/4, snapshot_outputs/1, foreign/3, native/6, digest/1, load_codegen/2, save_codegen/3, enclosing_archive/1, fingerprinted_environment/2]).
 -include_lib("kernel/include/file.hrl").
 
 %% Hash the package inputs used to decide whether its prior build can be reused.
@@ -453,16 +453,25 @@ read_report(Path,Key,Packages) ->
         {ok,Report}
     catch _:_ -> {error,nil} end.
 
+snapshot_outputs(Packages) ->
+    try {ok,output(Packages)}
+    catch _:_ -> {error,nil} end.
+
 %% Persist the reusable report at the cache boundary after successful work.
-write_report(Path,Key,Packages,Report) ->
-    
-    
-    try write_cache(chars(Path),Key,{output(Packages),Report})
+write_report(Path,Key,Outputs,Report) ->
+    try write_cache(chars(Path),Key,{Outputs,Report})
     catch _:_ -> {error,nil} end.
 
 output(Packages) ->
-    lists:append([lists:append([tree(filename:join(chars(P),D)) || D <- ["ebin","include","priv","native"]]) ++
-                  artifact_tree(filename:join(chars(P),"_pooka_artefacts")) || P <- Packages]) ++
+    Trees = lists:append([[{regular, filename:join(chars(P),D)} || D <- ["ebin","include","priv","native"]] ++
+         [{artefacts,filename:join(chars(P),"_pooka_artefacts")}] || P <- Packages]),
+    {ok,Entries} = pooka_beam_ffi:compile_jobs([fun() ->
+        case Kind of
+            regular -> {ok,tree(Path)};
+            artefacts -> {ok,artifact_tree(Path)}
+        end
+    end || {Kind,Path} <- Trees]),
+    lists:append(Entries) ++
     module_inputs(lists:flatmap(fun foreign_output_beams/1,Packages)) ++
     case Packages of
         [P|_] ->
