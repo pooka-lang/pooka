@@ -11,7 +11,7 @@
 %%% ```
 
 -module(pooka_analysis_cache_ffi).
--export([key/2,load/4,enqueue/4,with_writer/3,load_details/1,structure_key/3,load_structure/3,save_structure/4]).
+-export([key/2,load/4,enqueue/4,with_writer/3,load_details/1,structure_key/3,load_structure/3,enqueue_structure/4]).
 key(Source,Imports) -> crypto:hash(sha256,term_to_binary({analysis_v2,pooka_beam_ffi:build_fingerprint(),Source,Imports},[deterministic])).
 path(Directory,Identity) ->
     Name=binary:encode_hex(crypto:hash(sha256,Identity),lowercase),
@@ -68,22 +68,29 @@ with_writer(Cache,true,Run) ->
         flush_writer(Ref)
     end.
 
-enqueue(no_writer,_,_,_) -> nil;
-enqueue({sync,Cache},Identity,Key,Prepare) ->
-    {Value,Trimmed} = Prepare(),
-    save(Cache,Identity,Key,Value,Trimmed);
-enqueue({async,Pid,Monitor,Ref}=Writer,Identity,Key,Prepare) ->
+enqueue(Writer,Identity,Key,Prepare) ->
+    enqueue_write(Writer, fun(Cache) ->
+        {Value,Trimmed} = Prepare(),
+        save(Cache,Identity,Key,Value,Trimmed)
+    end).
+
+enqueue_structure(Writer,Identity,Key,Value) ->
+    enqueue_write(Writer, fun(Cache) -> save_structure(Cache,Identity,Key,Value) end).
+
+enqueue_write(no_writer,_) -> nil;
+enqueue_write({sync,Cache},Write) -> Write(Cache);
+enqueue_write({async,Pid,Monitor,Ref}=Writer,Write) ->
     case get(Ref) of
         stopped -> nil;
         Count when Count < 8 ->
-            Pid ! {Ref,save,Identity,Key,Prepare},
+            Pid ! {Ref,save,Write},
             put(Ref,Count+1),
             nil;
         Count ->
             receive
                 {Ref,written} ->
                     put(Ref,Count-1),
-                    enqueue(Writer,Identity,Key,Prepare);
+                    enqueue_write(Writer,Write);
                 {'DOWN',Monitor,process,Pid,_}=Down ->
                     self() ! Down,
                     put(Ref,stopped),
@@ -93,12 +100,9 @@ enqueue({async,Pid,Monitor,Ref}=Writer,Identity,Key,Prepare) ->
 
 write_loop(Cache,Parent,Ref,Owner) ->
     receive
-        {Ref,save,Identity,Key,Prepare} ->
+        {Ref,save,Write} ->
             %% Cache failures must never drop an acknowledgement or stop inference.
-            _ = try
-                {Value,Trimmed} = Prepare(),
-                save(Cache,Identity,Key,Value,Trimmed)
-            catch _:_ -> nil end,
+            _ = try Write(Cache) catch _:_ -> nil end,
             Parent ! {Ref,written},
             write_loop(Cache,Parent,Ref,Owner);
         {Ref,stop} -> ok;
