@@ -12,7 +12,7 @@
 
 import cli/cli
 
-pub const version = "0.5.0"
+pub const version = "0.6.0"
 
 pub fn main() -> Nil {
   cli.cli(version)

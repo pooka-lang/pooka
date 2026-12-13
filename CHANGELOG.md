@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 - 2026-12-13
+
+### Compiler and tooling
 
 - Recover independent diagnostics in `pooka check` after a source parse error (#205).
 - Report Hex registry request failures without trying older releases (#208).
