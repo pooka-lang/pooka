@@ -48,12 +48,12 @@ if (!container) {
     environment[name] = root;
   }
 }
-const invoke = (values, cwd = root, executable = program, expected = 0) => {
+const invoke = (values, cwd = root, executable = program, expected = 0, erlangFlags) => {
   const file = container ? 'docker' : 'escript';
   const command = container
-    ? ['exec', '--workdir', cwd, container, 'escript', executable, ...values]
+    ? ['exec', '--workdir', cwd, ...(erlangFlags ? ['--env', `ERL_AFLAGS=${erlangFlags}`] : []), container, 'escript', executable, ...values]
     : [executable, ...values];
-  const result = spawnSync(file, command, { cwd, env: environment, encoding: 'utf8', timeout: 180000, maxBuffer: 4 * 1024 * 1024 });
+  const result = spawnSync(file, command, { cwd, env: erlangFlags ? { ...environment, ERL_AFLAGS: erlangFlags } : environment, encoding: 'utf8', timeout: 180000, maxBuffer: 4 * 1024 * 1024 });
   if (result.error) throw result.error;
   assert.equal(result.status, expected, `${values.join(' ')}\n${result.stdout}\n${result.stderr}`);
   return (result.stdout + result.stderr).replaceAll('\r\n', '\n');
@@ -62,6 +62,15 @@ try {
   assert.equal(invoke(['--version']).trim(), `pooka ${version}`);
   assert.match(invoke(['--help']), /Create a new Pooka project/);
   invoke(['not_a_command'], root, program, 1);
+  // Make a compiler worker exceed a small heap without exhausting host memory.
+  const limitedProject = join(root, 'heap_limit');
+  mkdirSync(join(limitedProject, 'src'), { recursive: true });
+  writeFileSync(join(limitedProject, 'pooka.toml'), 'name = "heap_limit"\nversion = "1.0.0"\n');
+  writeFileSync(join(limitedProject, 'src/main.pooka'), `module main\nmain() { [${'1,'.repeat(30000)}1] }\n`);
+  assert.match(
+    invoke(['check'], limitedProject, program, 1, '+S 2:2 +hmax 300000 +hmaxk true +hmaxel false'),
+    /error: compiler terminated: killed/i,
+  );
   invoke(['new', 'release_smoke']);
   const project = join(root, 'release_smoke');
   assert.match(readFileSync(join(project, 'pooka.toml'), 'utf8'), /^pooka_stdlib = ">= 0\.1\.0 and <= 1\.0\.0"$/m);

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Exit with status 1 when the compiler terminates unexpectedly (#221).
+
 ## 0.6.0 - 2026-12-13
 
 ### Compiler and tooling

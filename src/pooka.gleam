@@ -15,5 +15,8 @@ import cli/cli
 pub const version = "0.6.0"
 
 pub fn main() -> Nil {
-  cli.cli(version)
+  run_cli(fn() { cli.cli(version) })
 }
+
+@external(erlang, "pooka_entry_ffi", "run")
+fn run_cli(command: fn() -> Nil) -> Nil
