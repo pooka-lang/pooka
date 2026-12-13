@@ -138,13 +138,25 @@ pub fn check_imports(
   targets: List(SourceModule),
   failed_modules: Set(String),
 ) -> List(Diagnostic) {
-  let exports =
+  let selective =
+    clients
+    |> list.flat_map(fn(client) { client.syntax.imports })
+    |> list.filter_map(fn(imported) {
+      case imported.items {
+        [] -> Error(Nil)
+        [_, ..] -> Ok(string.join(imported.module.segments, "/"))
+      }
+    })
+    |> set.from_list
+  let import_targets =
     targets
     |> list.map(fn(source) {
-      #(
-        source.identity,
-        list.filter_map(source.syntax.declarations, ast.declaration_name),
-      )
+      let names = case set.contains(selective, source.identity) {
+        True ->
+          list.filter_map(source.syntax.declarations, ast.declaration_name)
+        False -> []
+      }
+      #(source.identity, names)
     })
     |> dict.from_list
   clients
@@ -152,7 +164,7 @@ pub fn check_imports(
     client.syntax.imports
     |> list.flat_map(fn(imported) {
       let identity = string.join(imported.module.segments, "/")
-      case dict.get(exports, identity) {
+      case dict.get(import_targets, identity) {
         Error(Nil) ->
           case set.contains(failed_modules, identity) {
             True -> []
@@ -160,7 +172,7 @@ pub fn check_imports(
               unknown_module(
                 imported,
                 identity,
-                dict.keys(exports),
+                dict.keys(import_targets),
                 client.path,
               ),
             ]

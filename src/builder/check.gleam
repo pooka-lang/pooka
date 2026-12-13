@@ -367,8 +367,17 @@ fn check_graph_sources(
         _, _, _ -> Error(Nil)
       }
     })
+  // Only an imported module can supply qualified members to name resolution.
+  let imported_modules =
+    files
+    |> list.flat_map(fn(file) { file.parsed.module.imports })
+    |> list.map(fn(imported) { string.join(imported.module.segments, "/") })
+    |> set.from_list
   let exports =
     modules
+    |> list.filter(fn(source) {
+      set.contains(imported_modules, source.identity)
+    })
     |> list.map(fn(source) {
       let names =
         source.syntax.declarations

@@ -8,6 +8,7 @@
 
 ### Performance
 
+- Index exported declarations only for modules that are imported (#219).
 - Reduce repeated inference, code generation, and cache work on clean builds (#217).
 - Stage generated module artifacts in parallel on cold builds (#215).
 - Reuse the source bytes read during the initial build snapshot (#213).
