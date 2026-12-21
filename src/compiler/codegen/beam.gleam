@@ -101,6 +101,28 @@ pub fn execute(
   colour: Bool,
 ) -> Result(String, String)
 
+/// Why a time-limited run didn't succeed. Each carries the output gathered
+/// before the program stopped.
+pub type Stopped {
+  Exited(output: String)
+  TimedOut(output: String)
+}
+
+/// Run like `execute`, but stop the VM if the program is still running after
+/// `timeout` milliseconds.
+///
+/// ```text
+/// example that starts a server -> TimedOut(output) after the limit
+/// ```
+@external(erlang, "pooka_beam_ffi", "execute_within")
+pub fn execute_within(
+  directory: String,
+  module: String,
+  arguments: List(String),
+  colour: Bool,
+  timeout: Int,
+) -> Result(String, Stopped)
+
 pub type TestFailure {
   TestFailure(
     output: String,

@@ -16,7 +16,7 @@ test_name: coloured_help_snapshot_test
   <ESC>[38;2;255;137;31mrun<ESC>[0m <ESC>[38;2;117;97;142m[-m <module|package>] [--] [<arguments>...]<ESC>[0m  Build and execute main()
   <ESC>[38;2;255;137;31mtest<ESC>[0m <ESC>[38;2;117;97;142m[--verbose|--compact]<ESC>[0m                       Compile and execute the project's tests
   <ESC>[38;2;255;137;31mformat<ESC>[0m <ESC>[38;2;117;97;142m[--check] [<file.pooka>...]<ESC>[0m               Format Pooka source code
-  <ESC>[38;2;255;137;31mdocs<ESC>[0m                                             Generate documentation for the project
+  <ESC>[38;2;255;137;31mdocs<ESC>[0m <ESC>[38;2;117;97;142m[--check]<ESC>[0m                                   Generate documentation or check its examples
   <ESC>[38;2;255;137;31madd<ESC>[0m <ESC>[38;2;117;97;142m<package[@version]> [options]<ESC>[0m                Add a dependency
   <ESC>[38;2;255;137;31mremove<ESC>[0m <ESC>[38;2;117;97;142m<package><ESC>[0m                                 Remove a dependency
   <ESC>[38;2;255;137;31mdeps<ESC>[0m <ESC>[38;2;117;97;142m<command><ESC>[0m                                   Manage dependencies
