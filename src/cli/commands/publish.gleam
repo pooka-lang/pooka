@@ -7,10 +7,14 @@
 //// Hex may hold an upload for approval. `--wait` then waits in the terminal
 //// until an owner approves, rejects or lets it expire.
 ////
+//// A key typed at the prompt can be saved for later publishes, encrypted with
+//// a local password; `--forget-key` removes it.
+////
 //// ```sh
 //// pooka publish --dry-run
 //// pooka publish --docs-only
 //// pooka publish --wait
+//// pooka publish --forget-key
 //// ```
 
 // SPDX-License-Identifier: Apache-2.0
@@ -18,6 +22,7 @@
 import builder/publish
 import cli/command.{type Environment, type Outcome, Info, Outcome}
 import cli/commands/build as build_command
+import cli/hex_vault
 import cli/publish_session
 import diagnostics/diagnostic
 import diagnostics/render
@@ -35,7 +40,7 @@ pub const info =
   )
 
 pub fn run(arguments: List(String), environment: Environment) -> Outcome {
-  run_with_interaction(
+  run_with_vault(
     arguments,
     environment,
     publish.confirm,
@@ -43,6 +48,9 @@ pub fn run(arguments: List(String), environment: Environment) -> Outcome {
     publish_session.otp,
     publish_session.post,
     publish_session.system(),
+    publish.staged_status,
+    fn() { sleep(5000) },
+    hex_vault.system(),
   )
 }
 
@@ -111,6 +119,73 @@ pub fn run_with_waiting(
   poll: publish.Poll,
   pause: fn() -> Nil,
 ) -> Outcome {
+  run_with_vault(
+    arguments,
+    environment,
+    confirm,
+    key,
+    otp,
+    send,
+    io,
+    poll,
+    pause,
+    hex_vault.none(),
+  )
+}
+
+/// The full command, with the saved-key storage injectable too. Only `run`
+/// reaches the author's real saved key; every test helper passes a vault of
+/// its own.
+pub fn run_with_vault(
+  arguments: List(String),
+  environment: Environment,
+  confirm: fn(String) -> Bool,
+  key: fn() -> String,
+  otp: fn() -> String,
+  send: publish_session.Transport,
+  io: publish_session.Interaction,
+  poll: publish.Poll,
+  pause: fn() -> Nil,
+  vault: hex_vault.Vault,
+) -> Outcome {
+  case arguments {
+    ["--forget-key"] -> forget_key(vault, environment)
+    _ ->
+      publish_with(
+        arguments,
+        environment,
+        confirm,
+        key,
+        otp,
+        send,
+        io,
+        poll,
+        pause,
+        vault,
+      )
+  }
+}
+
+fn forget_key(vault: hex_vault.Vault, environment: Environment) -> Outcome {
+  case vault.forget() {
+    Ok(True) -> Outcome("Removed the saved Hex key.\n", "", 0)
+    Ok(False) -> Outcome("No Hex key was saved.\n", "", 0)
+    Error(detail) -> failure(detail, environment)
+  }
+}
+
+fn publish_with(
+  arguments: List(String),
+  environment: Environment,
+  confirm: fn(String) -> Bool,
+  key: fn() -> String,
+  otp: fn() -> String,
+  send: publish_session.Transport,
+  io: publish_session.Interaction,
+  poll: publish.Poll,
+  pause: fn() -> Nil,
+  vault: hex_vault.Vault,
+) -> Outcome {
   let valid = ["--dry-run", "--yes", "--replace", "--docs-only", "--wait"]
   case
     list.all(arguments, fn(arg) { list.contains(valid, arg) })
@@ -122,7 +197,7 @@ pub fn run_with_waiting(
   {
     False ->
       failure(
-        "Usage: pooka publish [--dry-run] [--yes] [--wait] [--replace | --docs-only]",
+        "Usage: pooka publish [--dry-run] [--yes] [--wait] [--replace | --docs-only]\n       pooka publish --forget-key",
         environment,
       )
     True -> {
@@ -178,7 +253,13 @@ pub fn run_with_waiting(
                 True -> {
                   let docs_only = list.contains(arguments, "--docs-only")
                   case
-                    publish_session.start(key(), otp(), interactive, io)
+                    publish_session.start_with_vault(
+                      key(),
+                      otp(),
+                      interactive,
+                      io,
+                      vault,
+                    )
                     |> result.try(fn(session) {
                       publish.upload_with_session(
                         report,
@@ -189,6 +270,11 @@ pub fn run_with_waiting(
                           publish_session.send(url, session, body, send, io)
                         },
                       )
+                    })
+                    |> result.map(fn(uploaded) {
+                      // Hex accepted the key, so it is worth keeping.
+                      publish_session.offer_to_remember(uploaded.1, io, vault)
+                      uploaded
                     })
                   {
                     Error(detail) -> failure(detail, environment)

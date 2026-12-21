@@ -12,6 +12,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import builder/publish
+import cli/hex_vault
 import gleam/list
 import gleam/result
 import gleam/string
@@ -41,6 +42,8 @@ pub opaque type Session {
     key_retried: Bool,
     otp_retried: Bool,
     secrets: List(String),
+    // The key was typed during this invocation, so it may be worth saving.
+    entered: Bool,
   )
 }
 
@@ -64,17 +67,107 @@ pub fn start(
   interactive: Bool,
   io: Interaction,
 ) -> Result(Session, String) {
+  start_with_vault(key, otp, interactive, io, hex_vault.none())
+}
+
+/// Like `start`, but an interactive publish without a configured key first
+/// offers the key saved in `vault`, unlocked with the local password. Enter,
+/// a wrong password or a damaged file falls back to asking for the API key.
+///
+/// ```text
+/// HEX_API_KEY set -> that key, no prompt
+/// saved key -> local password -> saved key
+/// nothing saved -> API key prompt
+/// ```
+pub fn start_with_vault(
+  key: String,
+  otp: String,
+  interactive: Bool,
+  io: Interaction,
+  vault: hex_vault.Vault,
+) -> Result(Session, String) {
   let key = string.trim(key)
-  use key <- result.try(case key, interactive {
+  use #(key, entered) <- result.try(case key, interactive {
     "", False -> Error(missing_key)
-    "", True -> {
-      io.notice("No Hex API key is configured.\n" <> key_help)
-      read_secret(io, "Hex API key (hidden; Enter cancels): ")
-    }
-    _, _ -> Ok(key)
+    "", True ->
+      case unlock(vault, io) {
+        Ok(saved) -> Ok(#(saved, False))
+        Error(Nil) -> {
+          io.notice("No Hex API key is configured.\n" <> key_help)
+          read_secret(io, "Hex API key (hidden; Enter cancels): ")
+          |> result.map(fn(key) { #(key, True) })
+        }
+      }
+    _, _ -> Ok(#(key, False))
   })
   let otp = string.trim(otp)
-  Ok(Session(key, otp, interactive, False, False, [key, otp]))
+  Ok(Session(key, otp, interactive, False, False, [key, otp], entered))
+}
+
+fn unlock(vault: hex_vault.Vault, io: Interaction) -> Result(String, Nil) {
+  use sealed <- result.try(vault.read())
+  use password <- result.try(
+    io.secret("Local password for your saved Hex key (hidden; Enter skips): ")
+    |> result.replace_error(Nil),
+  )
+  case hex_vault.open(sealed, password) {
+    Ok(key) -> Ok(key)
+    Error(Nil) -> {
+      io.notice(
+        "That password doesn't open the saved key, or the file is damaged.\n",
+      )
+      Error(Nil)
+    }
+  }
+}
+
+/// After a successful upload with a key typed in this invocation, offer to
+/// save it for later publishes, encrypted with a new local password. Saving
+/// never changes the outcome of the publish.
+pub fn offer_to_remember(
+  session: Session,
+  io: Interaction,
+  vault: hex_vault.Vault,
+) -> Nil {
+  case session.interactive && session.entered && vault.location != "" {
+    False -> Nil
+    True ->
+      case
+        io.confirm(
+          "Remember this key for later publishes, encrypted with a local password? [y/N] ",
+        )
+      {
+        False -> Nil
+        True -> {
+          let saved = {
+            use password <- result.try(read_password(
+              io,
+              "New local password (hidden): ",
+            ))
+            use again <- result.try(read_password(
+              io,
+              "Repeat the local password (hidden): ",
+            ))
+            case password == again {
+              False -> Error("The passwords didn't match.")
+              True ->
+                vault.write(hex_vault.seal(
+                  session.key,
+                  password,
+                  vault.iterations,
+                ))
+            }
+          }
+          io.notice(case saved {
+            Ok(Nil) ->
+              "Saved the key in "
+              <> vault.location
+              <> ". Run `pooka publish --forget-key` to remove it.\n"
+            Error(detail) -> detail <> " The key was not saved.\n"
+          })
+        }
+      }
+  }
 }
 
 /// Retry only explicit authentication challenges, once each per invocation.
@@ -115,10 +208,13 @@ pub fn send(
               )
               send(
                 url,
-                Session(..session, key:, key_retried: True, secrets: [
-                  key,
-                  ..session.secrets
-                ]),
+                Session(
+                  ..session,
+                  key:,
+                  key_retried: True,
+                  entered: True,
+                  secrets: [key, ..session.secrets],
+                ),
                 body,
                 transport,
                 io,
@@ -172,6 +268,13 @@ pub fn send(
         redact(detail, session)
         <> "\nThe upload result is uncertain. Inspect the release on hex.pm before resending the package; it may already have been accepted.",
       )
+  }
+}
+
+fn read_password(io: Interaction, prompt: String) -> Result(String, String) {
+  case io.secret(prompt) {
+    Ok(password) if password != "" -> Ok(password)
+    _ -> Error("No password was entered.")
   }
 }
 
