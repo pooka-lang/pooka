@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Exit with status 1 when the compiler terminates unexpectedly (#221).
+- Add `pooka docs --check`, which builds and runs the complete programs in the README, documentation pages and doc comments. `pooka ignore` skips a block and `pooka no_run` builds it without running it (#224).
 
 ## 0.6.0 - 2026-12-13
 
