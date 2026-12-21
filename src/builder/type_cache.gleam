@@ -207,3 +207,11 @@ pub fn enqueue(
   prepare: fn() ->
     #(module_infer.Module, Option(#(module_infer.Module, BitArray))),
 ) -> Nil
+
+/// Keep an editor report in the calling process for the next check.
+@external(erlang, "pooka_analysis_cache_ffi", "remember")
+pub fn remember(path: String, key: BitArray, report: module_infer.Module) -> Nil
+
+/// The report remembered for this path, if it was made under the same key.
+@external(erlang, "pooka_analysis_cache_ffi", "recall")
+pub fn recall(path: String, key: BitArray) -> Result(module_infer.Module, Nil)

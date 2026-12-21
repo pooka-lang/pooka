@@ -11,7 +11,8 @@
 %%% ```
 
 -module(pooka_analysis_cache_ffi).
--export([key/2,load/4,enqueue/4,with_writer/3,load_details/1,structure_key/3,load_structure/3,enqueue_structure/4]).
+-export([key/2,load/4,enqueue/4,with_writer/3,load_details/1,structure_key/3,load_structure/3,enqueue_structure/4,
+         remember/3,recall/2]).
 key(Source,Imports) -> crypto:hash(sha256,term_to_binary({analysis_v2,pooka_beam_ffi:build_fingerprint(),Source,Imports},[deterministic])).
 path(Directory,Identity) ->
     Name=binary:encode_hex(crypto:hash(sha256,Identity),lowercase),
@@ -158,3 +159,17 @@ atoms(Value,Found) when is_tuple(Value) -> atoms(tuple_to_list(Value),Found);
 atoms([Head|Tail],Found) -> atoms(Tail,atoms(Head,Found));
 atoms(Value,Found) when is_map(Value) -> atoms(maps:to_list(Value),Found);
 atoms(_,Found) -> Found.
+
+%% The language server checks the same project after every edit. Its analysis
+%% worker keeps the last report for each module in its own process dictionary,
+%% one entry per module path, and never on disk: editor buffers must not reach
+%% the build cache. A key that no longer matches is simply a miss.
+remember(Path,Key,Report) ->
+    put({pooka_editor_types,Path},{Key,Report}),
+    nil.
+
+recall(Path,Key) ->
+    case get({pooka_editor_types,Path}) of
+        {Key,Report} -> {ok,Report};
+        _ -> {error,nil}
+    end.

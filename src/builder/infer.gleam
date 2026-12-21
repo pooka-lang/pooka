@@ -81,6 +81,8 @@ type Progress {
     for_build: Bool,
     source_texts: Dict(String, String),
     writer: type_cache.Writer,
+    // Reuse reports remembered by this process instead of the disk cache.
+    memory: Bool,
   )
 }
 
@@ -109,6 +111,7 @@ fn preview_cached(
     False,
     False,
     for_build,
+    False,
   )
 }
 
@@ -119,13 +122,44 @@ pub fn preview_in_memory(
   // Editor reports retain lints from intact buffers even when a neighbour
   // is still being typed and has structural errors.
   let files = list.map(checked.files, compiler.with_lints)
-  preview_with_cache(check.Report(..checked, files:), "", True, False, False)
+  preview_with_cache(
+    check.Report(..checked, files:),
+    "",
+    True,
+    False,
+    False,
+    False,
+  )
+}
+
+/// Check editor buffers as `preview_in_memory` does, reusing each module's
+/// report from this process's previous check when its source and the
+/// interfaces it imports are unchanged. The language server's analysis worker
+/// calls this after every edit, so an edit re-infers only the edited module
+/// and the modules whose imports it changed. Nothing reaches the disk cache.
+///
+/// ```text
+/// edit a body -> only that module is inferred again
+/// edit a public signature -> that module and its importers
+/// ```
+pub fn preview_in_editor(
+  checked: check.Report,
+) -> Result(Report, PreviewError) {
+  let files = list.map(checked.files, compiler.with_lints)
+  preview_with_cache(
+    check.Report(..checked, files:),
+    "",
+    True,
+    False,
+    False,
+    True,
+  )
 }
 
 pub fn definitions_in_memory(
   checked: check.Report,
 ) -> Result(Report, PreviewError) {
-  preview_with_cache(checked, "", True, True, False)
+  preview_with_cache(checked, "", True, True, False, False)
 }
 
 fn preview_with_cache(
@@ -134,6 +168,7 @@ fn preview_with_cache(
   editor: Bool,
   track_members: Bool,
   for_build: Bool,
+  memory: Bool,
 ) -> Result(Report, PreviewError) {
   let structural = check.diagnostics(checked)
   use Nil <- result.try(case !editor && diagnostic.has_errors(structural) {
@@ -184,9 +219,10 @@ fn preview_with_cache(
   )
   let state = unify.new()
   use writer <- type_cache.with_writer(cache, for_build)
-  let source_texts = case cache {
-    "" -> dict.new()
-    _ -> dict.from_list(list.map(files, fn(file) { #(file.path, file.source) }))
+  let source_texts = case cache, memory {
+    "", False -> dict.new()
+    _, _ ->
+      dict.from_list(list.map(files, fn(file) { #(file.path, file.source) }))
   }
   let initial =
     Progress(
@@ -200,6 +236,7 @@ fn preview_with_cache(
       for_build,
       source_texts,
       writer,
+      memory,
     )
   use progress <- result.try(
     list.try_fold(ordered, initial, fn(progress, source) {
@@ -283,9 +320,9 @@ fn infer_source(
               unify.imported_bindings(report.state, fn() {
                 captured_variables(report)
               }),
-              case progress.cache {
-                "" -> []
-                _ -> type_cache.interface(report)
+              case progress.cache, progress.memory {
+                "", False -> []
+                _, _ -> type_cache.interface(report)
               },
               report.functions
                 |> list.filter(fn(value) {
@@ -389,10 +426,13 @@ fn infer_source(
       })
     })
   let can_defer = progress.for_build && unify.can_defer_codegen(state)
-  let cached = case key {
-    Some(key) ->
+  let cached = case key, progress.memory {
+    Some(key), True ->
+      type_cache.recall(source.path, key)
+      |> result.map(fn(report) { #(report, None) })
+    Some(key), False ->
       type_cache.load(progress.cache, source.identity, key, can_defer)
-    None -> Error(Nil)
+    None, _ -> Error(Nil)
   }
   let rebase = fn(cached: module_infer.Module) {
     module_infer.Module(
@@ -441,6 +481,22 @@ fn infer_source(
     _, False -> Error(Nil)
   }
   case key, cached, diagnostic.has_errors(report.diagnostics) {
+    // Remember the report as the disk cache would save it, rebased away from
+    // this traversal's imports so a later check can rebase it onto its own.
+    Some(key), Error(Nil), False if progress.memory ->
+      type_cache.remember(
+        source.path,
+        key,
+        module_infer.Module(
+          ..report,
+          state: unify.rebase_module(
+            report.state,
+            unify.new(),
+            source.identity,
+            source.path,
+          ),
+        ),
+      )
     Some(key), Error(Nil), False -> {
       // A cache hit rebases the saved local inference onto the current
       // imports. Keep only the state that survives that operation on disk.
@@ -494,6 +550,7 @@ fn infer_source(
     progress.for_build,
     progress.source_texts,
     progress.writer,
+    progress.memory,
   ))
 }
 
