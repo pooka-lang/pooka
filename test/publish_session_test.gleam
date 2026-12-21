@@ -11,6 +11,7 @@ import cli/commands/publish as publish_command
 import cli/publish_session as session
 import gleam/dict
 import gleam/list
+import gleam/result
 import gleam/string
 import support
 
@@ -266,21 +267,33 @@ pub fn docs_authentication_retry_does_not_resend_the_accepted_package_test() {
   let transport = fn(url, key, _, _) {
     case string.ends_with(url, "/docs"), key {
       False, "old-key" ->
-        Ok(publish.Staged("https://hex.pm/dashboard/staged-releases/one"))
+        Ok(
+          publish.Staged(publish.staging(
+            "https://hex.pm/dashboard/staged-releases/one",
+          )),
+        )
       True, "old-key" -> Error(session.HttpFailure(401, "revoked", False))
       True, "new-key" ->
-        Ok(publish.Staged("https://hex.pm/dashboard/staged-releases/one"))
+        Ok(
+          publish.Staged(publish.staging(
+            "https://hex.pm/dashboard/staged-releases/one",
+          )),
+        )
       _, _ -> panic
     }
   }
-  assert publish.upload_with_session(
+  let assert Ok(#(stagings, finished)) =
+    publish.upload_with_session(
       report,
       state,
       False,
       False,
       fn(url, state, body) { session.send(url, state, body, transport, io) },
     )
-    == Ok(["https://hex.pm/dashboard/staged-releases/one"])
+  assert stagings
+    == [publish.staging("https://hex.pm/dashboard/staged-releases/one")]
+  // A wait after the uploads reads the status with the replacement key.
+  assert session.key(finished) == "new-key"
 }
 
 pub fn package_key_replacement_reaches_documentation_test() {
@@ -314,6 +327,7 @@ pub fn package_key_replacement_reaches_documentation_test() {
         )
       },
     )
+    |> result.map(fn(uploaded) { uploaded.0 })
     == Ok([])
 }
 

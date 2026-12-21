@@ -11,7 +11,7 @@
 %%% ```
 -module(pooka_publish_ffi).
 -include_lib("kernel/include/file.hrl").
--export([archive/12, sources/1, post/3, api_key/0,
+-export([archive/12, sources/1, post/3, staged_status/2, staged_reply/1, api_key/0,
          confirm/1, response/3, request/4, terminal/0, secret/1, secret/2, ask/1, notice/1,
          otp/0, api_key_from/2, detailed_response/3]).
 
@@ -332,7 +332,7 @@ response(Code, Headers, Body) when Code >= 200, Code < 300 ->
         string:find(chars(V), "/staged") =/= nomatch
     end, Headers),
     case Staged orelse HeaderStaged of
-        true -> {ok, {staged, approval_url(Data)}};
+        true -> {ok, {staged, staging(Data)}};
         false -> {ok, published}
     end;
 response(Code, Headers, Body) ->
@@ -350,6 +350,57 @@ response(Code, Headers, Body) ->
         _ -> ""
     end,
     {error, unicode:characters_to_binary([Prefix, "\n", Detail, Hint])}.
+
+%% Keep what a later --wait needs: where to approve, where to read the status,
+%% when it lapses and which archives the approval covers. Every field is
+%% registry text bound for a terminal or a request, so each is checked.
+staging(Data) ->
+    {staging, approval_url(Data),
+        status_url(maps:get(<<"url">>, Data, <<>>)),
+        token(maps:get(<<"expires_at">>, Data, <<>>), 64),
+        token(maps:get(<<"approval_checksum">>, Data, <<>>), 128)}.
+
+%% Polling sends the key, so it may only go back to Hex's own API.
+status_url(<<"https://hex.pm/api/", _/binary>> = URL) -> token(URL, 2048);
+status_url(_) -> <<>>.
+
+token(Value, Limit) when is_binary(Value), byte_size(Value) =< Limit ->
+    case lists:all(fun(C) -> C >= 33 andalso C =< 126 end, binary_to_list(Value)) of
+        true -> Value;
+        false -> <<>>
+    end;
+token(_, _) -> <<>>.
+
+%% Read a staged release's status with the publishing key. Hex answers with
+%% the status (staged, approved, rejected or expired) and the checksum the
+%% approval covers.
+%% https://github.com/hexpm/hex/blob/main/lib/mix/tasks/hex.publish.ex
+staged_status(URL0, Key) ->
+    try
+        URL = chars(URL0),
+        <<"https://hex.pm/api/", _/binary>> = binary(URL),
+        {ok, _} = application:ensure_all_started(inets),
+        {ok, _} = application:ensure_all_started(ssl),
+        SSL = [{verify, verify_peer}, {cacerts, public_key:cacerts_get()},
+            {server_name_indication, "hex.pm"},
+            {customize_hostname_check, [{match_fun, public_key:pkix_verify_hostname_match_fun(https)}]}],
+        Headers = [{"authorization", chars(Key)}, {"accept", "application/json"}, {"user-agent", "pooka/0.2"}],
+        case httpc:request(get, {URL, Headers},
+                [{ssl, SSL}, {autoredirect, false}, {timeout, 30000}, {connect_timeout, 10000}], [{body_format, binary}]) of
+            {ok, {{_, 200, _}, _, Body}} -> staged_reply(Body);
+            {ok, {{_, Code, _}, _, Body}} ->
+                {error, unicode:characters_to_binary([io_lib:format("Hex could not report the staged release (HTTP ~p).", [Code]), "\n", response_detail(Body)])};
+            {error, _} -> {error, <<"Could not reach Hex to read the staged release. Check connectivity.">>}
+        end
+    catch _:_ -> {error, <<"Could not read the staged release from Hex.">>}
+    end.
+
+staged_reply(Body) ->
+    case try json:decode(Body) catch _:_ -> #{} end of
+        #{<<"status">> := Status} = Data when is_binary(Status) ->
+            {ok, {token(Status, 32), token(maps:get(<<"approval_checksum">>, Data, <<>>), 128)}};
+        _ -> {error, <<"Hex sent a staged release status Pooka could not read.">>}
+    end.
 
 %% Print only Hex's own dashboard URL, never an arbitrary URL from a response.
 approval_url(#{<<"html_url">> := URL}) when is_binary(URL) ->

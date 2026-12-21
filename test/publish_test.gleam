@@ -279,7 +279,7 @@ pub fn hex_errors_preserve_validation_details_and_detect_staging_test() {
       [#("location", "https://hex.pm/api/packages/app/releases/1.0.0/staged")],
       "{}",
     )
-  assert staged == "https://hex.pm/dashboard/staged-releases"
+  assert staged == publish.staging("https://hex.pm/dashboard/staged-releases")
   let assert Error(safe) = hex_response(400, [], "\u{001b}[31mbad request")
   assert !string.contains(safe, "\u{001b}")
   assert hex_response(201, [], "{}") == Ok(publish.Published)
@@ -381,16 +381,16 @@ pub fn staged_package_still_uploads_documentation_test() {
   let docs_url = package_url <> "/docs"
   assert publish.upload(report, "fake-key", fn(url, _, _) {
       case string.ends_with(url, "/docs") {
-        True -> Ok(publish.Staged(docs_url))
-        False -> Ok(publish.Staged(package_url))
+        True -> Ok(publish.Staged(publish.staging(docs_url)))
+        False -> Ok(publish.Staged(publish.staging(package_url)))
       }
     })
-    == Ok([package_url, docs_url])
+    == Ok([publish.staging(package_url), publish.staging(docs_url)])
   let assert Error(detail) =
     publish.upload(report, "fake-key", fn(url, _, _) {
       case string.ends_with(url, "/docs") {
         True -> Error("docs rejected")
-        False -> Ok(publish.Staged(package_url))
+        False -> Ok(publish.Staged(publish.staging(package_url)))
       }
     })
   assert string.contains(detail, "Package staged for approval")
@@ -413,7 +413,7 @@ pub fn combined_staging_prints_one_approval_and_never_claims_publication_test() 
       command.plain(dir),
       fn(_) { panic },
       fn() { "fake-key" },
-      fn(_, _, _) { Ok(publish.Staged(approval)) },
+      fn(_, _, _) { Ok(publish.Staged(publish.staging(approval))) },
     )
   assert outcome.status == 0
   assert outcome.stderr == ""
@@ -428,7 +428,7 @@ pub fn combined_staging_prints_one_approval_and_never_claims_publication_test() 
       fn() { "fake-key" },
       fn(url, _, _) {
         assert string.ends_with(url, "/docs")
-        Ok(publish.Staged(approval))
+        Ok(publish.Staged(publish.staging(approval)))
       },
     )
   assert docs.status == 0
@@ -442,13 +442,15 @@ pub fn staging_response_body_is_recognised_without_location_header_test() {
       [],
       "{\"status\":\"staged\",\"html_url\":\"" <> approval <> "\"}",
     )
-    == Ok(publish.Staged(approval))
+    == Ok(publish.Staged(publish.staging(approval)))
   assert hex_response(
       201,
       [],
       "{\"status\":\"staged\",\"html_url\":\"https://other.invalid/approval\"}",
     )
-    == Ok(publish.Staged("https://hex.pm/dashboard/staged-releases"))
+    == Ok(
+      publish.Staged(publish.staging("https://hex.pm/dashboard/staged-releases")),
+    )
 }
 
 // Registry strings reach the terminal. A dashboard-looking URL must not carry
@@ -459,5 +461,7 @@ pub fn staging_approval_links_reject_control_characters_test() {
       [],
       "{\"status\":\"staged\",\"html_url\":\"https://hex.pm/dashboard/staged-releases/\\u001b[31m\"}",
     )
-    == Ok(publish.Staged("https://hex.pm/dashboard/staged-releases"))
+    == Ok(
+      publish.Staged(publish.staging("https://hex.pm/dashboard/staged-releases")),
+    )
 }
