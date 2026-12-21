@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Describe `--check` in `pooka docs --help`.
+
 ## 0.7.0 - 2026-12-21
 
 ### Compiler and tooling

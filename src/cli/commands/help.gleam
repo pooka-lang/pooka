@@ -294,8 +294,8 @@ fn details(name: String, rest: List(String)) -> Result(#(String, String), Nil) {
       ))
     "docs", [] ->
       Ok(#(
-        "",
-        "Generate public API documentation and configured Markdown pages.\nOutput: build/dev/docs/<package>/index.html\n\n",
+        " [--check]",
+        "Generate public API documentation and configured Markdown pages.\nOutput: build/dev/docs/<package>/index.html\n\n  --check  Build and run the complete programs in the README, pages and doc\n          comments instead. Fence a block `pooka ignore` to skip it, or\n          `pooka no_run` to build it without running it.\n\n",
       ))
     "add", [] ->
       Ok(#(
