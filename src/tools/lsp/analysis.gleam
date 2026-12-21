@@ -40,7 +40,7 @@ pub fn diagnostics(root: String, sources: List(#(String, String))) -> String {
   let diagnostics = case report {
     Error(error) -> [project_error.to_diagnostic(error)]
     Ok(checked) ->
-      case infer.preview_in_memory(checked) {
+      case infer.preview_in_editor(checked) {
         Ok(report) -> report.diagnostics
         Error(infer.InvalidProgram(checked)) -> check.diagnostics(checked)
         Error(infer.UnsupportedSource(path, feature)) ->

@@ -5,6 +5,7 @@
 - Exit with status 1 when the compiler terminates unexpectedly (#221).
 - Add `pooka docs --check`, which builds and runs the complete programs in the README, documentation pages and doc comments. `pooka ignore` skips a block and `pooka no_run` builds it without running it (#224).
 - Show when a release Hex holds for approval expires, and explain why it was held. `pooka publish --wait` waits until an owner approves, rejects or lets it expire (#225).
+- Reuse each module's inferred types between language server checks when its source and imported interfaces are unchanged, so an edit infers only the modules it can affect. A body edit in Jinks now rechecks in about 360 ms instead of about 2.9 s (#226).
 
 ## 0.6.0 - 2026-12-13
 
