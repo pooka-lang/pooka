@@ -48,8 +48,31 @@ pub type Report {
 /// Hex may accept an upload for approval without making it public.
 pub type UploadState {
   Published
-  Staged(approval_url: String)
+  Staged(staging: Staging)
 }
+
+/// A release Hex accepted but holds until an owner approves it. Since November
+/// 2026 Hex stages releases and documentation published with an API key when
+/// the package's Staged publishing setting is on, which it is by default for
+/// new public packages. `status_url` and `approval_checksum` are empty when
+/// Hex didn't send them.
+pub type Staging {
+  Staging(
+    approval_url: String,
+    status_url: String,
+    expires_at: String,
+    approval_checksum: String,
+  )
+}
+
+/// A staging known only by its approval page, as from an older Hex.
+pub fn staging(approval_url: String) -> Staging {
+  Staging(approval_url, "", "", "")
+}
+
+/// Read a staged release's status: `#(status, approval_checksum)`.
+pub type Poll =
+  fn(String, String) -> Result(#(String, String), String)
 
 pub type Upload =
   fn(String, String, BitArray) -> Result(UploadState, String)
@@ -314,13 +337,13 @@ pub fn upload(
   report: Report,
   key: String,
   send: Upload,
-) -> Result(List(String), String) {
+) -> Result(List(Staging), String) {
   upload_with_options(report, key, False, False, send)
 }
 
 /// A docs-only retry never sends the package again. A replacement explicitly
 /// opts into Hex's server-enforced replacement window. Return the distinct
-/// approval links, or an empty list when both uploads are already public.
+/// stagings, or an empty list when both uploads are already public.
 ///
 /// ```text
 /// package staged -> docs attached -> one approval link
@@ -332,7 +355,7 @@ pub fn upload_with_options(
   replace: Bool,
   docs_only: Bool,
   send: Upload,
-) -> Result(List(String), String) {
+) -> Result(List(Staging), String) {
   use Nil <- result.try(case string.trim(key) {
     "" ->
       Error(
@@ -343,10 +366,12 @@ pub fn upload_with_options(
   upload_with_session(report, key, replace, docs_only, fn(url, key, body) {
     send(url, key, body) |> result.map(fn(state) { #(state, key) })
   })
+  |> result.map(fn(uploaded) { uploaded.0 })
 }
 
 /// Carry the invocation's credentials forward without keeping mutable state.
-/// A key replaced during the package upload must also reach the docs upload.
+/// A key replaced during the package upload must also reach the docs upload,
+/// and the session that finishes is returned so a wait can reuse it.
 ///
 /// ```text
 /// package accepted with new key -> docs use new key, package is not resent
@@ -357,7 +382,7 @@ pub fn upload_with_session(
   replace: Bool,
   docs_only: Bool,
   send: fn(String, session, BitArray) -> Result(#(UploadState, session), String),
-) -> Result(List(String), String) {
+) -> Result(#(List(Staging), session), String) {
   use documentation <- result.try(
     simplifile.read_bits(report.documentation)
     |> result.map_error(simplifile.describe_error),
@@ -380,7 +405,7 @@ pub fn upload_with_session(
       )
     }
   })
-  use #(docs_state, _) <- result.try(
+  use #(docs_state, session) <- result.try(
     send(
       "https://hex.pm/api/packages/"
         <> report.name
@@ -396,9 +421,9 @@ pub fn upload_with_session(
         False ->
           case package_state {
             Published -> "Package published, but documentation upload failed: "
-            Staged(url) ->
+            Staged(staging) ->
               "Package staged for approval at "
-              <> url
+              <> staging.approval_url
               <> ", but documentation upload failed: "
           }
           <> error
@@ -408,16 +433,86 @@ pub fn upload_with_session(
   )
   // Send docs even when the package is staged. Hex attaches them to the same
   // pending release, so the author reviews both archives before one approval.
-  Ok(
+  // When both answers name the same page, the later one, with the docs
+  // attached, is the one to wait on.
+  let stagings =
     [package_state, docs_state]
     |> list.filter_map(fn(state) {
       case state {
         Published -> Error(Nil)
-        Staged(url) -> Ok(url)
+        Staged(staging) -> Ok(staging)
       }
     })
-    |> list.unique,
-  )
+    |> list.fold([], fn(kept, staging) {
+      case
+        list.any(kept, fn(k: Staging) { k.approval_url == staging.approval_url })
+      {
+        True ->
+          list.map(kept, fn(k) {
+            case k.approval_url == staging.approval_url {
+              True -> staging
+              False -> k
+            }
+          })
+        False -> list.append(kept, [staging])
+      }
+    })
+  Ok(#(stagings, session))
+}
+
+/// Wait for an owner to approve a staged release, reading its status with
+/// `poll` and calling `pause` between reads. Succeeds once Hex reports it
+/// approved; fails if it was rejected or expired, or if the archives it covers
+/// changed while waiting.
+///
+/// ```text
+/// staged -> pause -> staged -> pause -> approved -> Ok(Nil)
+/// staged -> rejected -> Error("... was rejected ...")
+/// ```
+pub fn wait(
+  staging: Staging,
+  key: String,
+  poll: Poll,
+  pause: fn() -> Nil,
+) -> Result(Nil, String) {
+  case staging.status_url {
+    "" ->
+      Error(
+        "Hex didn't say where to read this release's status. Approve it at "
+        <> staging.approval_url
+        <> ".",
+      )
+    url -> {
+      use #(status, checksum) <- result.try(poll(url, key))
+      case
+        staging.approval_checksum != ""
+        && checksum != ""
+        && checksum != staging.approval_checksum
+      {
+        True ->
+          Error(
+            "The staged release changed while waiting for approval. Check "
+            <> staging.approval_url
+            <> ".",
+          )
+        False ->
+          case status {
+            "approved" -> Ok(Nil)
+            "staged" -> {
+              pause()
+              wait(staging, key, poll, pause)
+            }
+            "rejected" | "expired" ->
+              Error(
+                "Hex reports the staged release was "
+                <> status
+                <> ". Nothing was published.",
+              )
+            _ -> Error("Hex reported an unexpected staged release status.")
+          }
+      }
+    }
+  }
 }
 
 fn package_failure(detail: String) -> build.Failure {
@@ -461,6 +556,13 @@ pub fn post(
   key: String,
   body: BitArray,
 ) -> Result(UploadState, String)
+
+/// Read a staged release's status from Hex.
+@external(erlang, "pooka_publish_ffi", "staged_status")
+pub fn staged_status(
+  url: String,
+  key: String,
+) -> Result(#(String, String), String)
 
 @external(erlang, "pooka_publish_ffi", "api_key")
 pub fn api_key() -> String

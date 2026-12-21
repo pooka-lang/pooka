@@ -4,9 +4,13 @@
 //// A captured command environment never reads stdin or sends an upload unless
 //// --yes was explicitly supplied. Interactive keys live only for one invocation.
 ////
+//// Hex may hold an upload for approval. `--wait` then waits in the terminal
+//// until an owner approves, rejects or lets it expire.
+////
 //// ```sh
 //// pooka publish --dry-run
 //// pooka publish --docs-only
+//// pooka publish --wait
 //// ```
 
 // SPDX-License-Identifier: Apache-2.0
@@ -81,7 +85,33 @@ pub fn run_with_interaction(
   send: publish_session.Transport,
   io: publish_session.Interaction,
 ) -> Outcome {
-  let valid = ["--dry-run", "--yes", "--replace", "--docs-only"]
+  run_with_waiting(
+    arguments,
+    environment,
+    confirm,
+    key,
+    otp,
+    send,
+    io,
+    publish.staged_status,
+    fn() { sleep(5000) },
+  )
+}
+
+/// Keep the status reads and the pause between them injectable too, so a
+/// test can wait for an approval without contacting Hex or sleeping.
+pub fn run_with_waiting(
+  arguments: List(String),
+  environment: Environment,
+  confirm: fn(String) -> Bool,
+  key: fn() -> String,
+  otp: fn() -> String,
+  send: publish_session.Transport,
+  io: publish_session.Interaction,
+  poll: publish.Poll,
+  pause: fn() -> Nil,
+) -> Outcome {
+  let valid = ["--dry-run", "--yes", "--replace", "--docs-only", "--wait"]
   case
     list.all(arguments, fn(arg) { list.contains(valid, arg) })
     && list.length(arguments) == list.length(list.unique(arguments))
@@ -92,7 +122,7 @@ pub fn run_with_interaction(
   {
     False ->
       failure(
-        "Usage: pooka publish [--dry-run] [--yes] [--replace | --docs-only]",
+        "Usage: pooka publish [--dry-run] [--yes] [--wait] [--replace | --docs-only]",
         environment,
       )
     True -> {
@@ -162,39 +192,53 @@ pub fn run_with_interaction(
                     })
                   {
                     Error(detail) -> failure(detail, environment)
-                    Ok([_, ..] as approvals) ->
-                      Outcome(
+                    Ok(#([_, ..] as stagings, session)) -> {
+                      let uploaded =
                         output_preview
-                          <> "\nUploaded "
-                          <> report.name
-                          <> " "
-                          <> report.version
-                          <> case docs_only {
+                        <> "\nUploaded "
+                        <> report.name
+                        <> " "
+                        <> report.version
+                        <> case docs_only {
                           True -> " documentation"
                           False -> " package and documentation"
                         }
-                          <> ".\nHex approval is required for the pending files; they are not public yet.\n"
-                          <> string.join(approvals, "\n")
-                          <> "\n",
-                        "",
-                        0,
-                      )
-                    Ok([]) ->
-                      Outcome(
-                        output_preview
-                          <> "\nPublished "
-                          <> report.name
-                          <> " "
-                          <> report.version
-                          <> case docs_only {
-                          True -> " documentation"
-                          False -> " and documentation"
+                        <> ".\nHex holds them for approval; they are not public yet.\n"
+                        <> string.concat(list.map(stagings, approval_line))
+                      case list.contains(arguments, "--wait") {
+                        False ->
+                          Outcome(
+                            uploaded
+                              <> "Hex stages releases published with an API key while the package's Staged publishing setting is on. Run with --wait to wait for the decision here.\n",
+                            "",
+                            0,
+                          )
+                        True -> {
+                          io.notice(uploaded <> "Waiting for approval...\n")
+                          case
+                            list.try_each(stagings, fn(staging) {
+                              publish.wait(
+                                staging,
+                                publish_session.key(session),
+                                poll,
+                                pause,
+                              )
+                            })
+                          {
+                            Error(detail) -> failure(detail, environment)
+                            Ok(Nil) ->
+                              Outcome(
+                                "\nApproved. " <> published(report, docs_only),
+                                "",
+                                0,
+                              )
+                          }
                         }
-                          <> " to Hex.\nhttps://hex.pm/packages/"
-                          <> report.name
-                          <> "\n"
-                          <> hexdocs.url(report.name)
-                          <> "\n",
+                      }
+                    }
+                    Ok(#([], _)) ->
+                      Outcome(
+                        output_preview <> "\n" <> published(report, docs_only),
                         "",
                         0,
                       )
@@ -219,3 +263,33 @@ fn failure(detail: String, environment: Environment) -> Outcome {
   |> render.render(dict.new(), environment.stderr)
   |> fn(text) { Outcome("", text, 1) }
 }
+
+fn published(report: publish.Report, docs_only: Bool) -> String {
+  "Published "
+  <> report.name
+  <> " "
+  <> report.version
+  <> case docs_only {
+    True -> " documentation"
+    False -> " and documentation"
+  }
+  <> " to Hex.\nhttps://hex.pm/packages/"
+  <> report.name
+  <> "\n"
+  <> hexdocs.url(report.name)
+  <> "\n"
+}
+
+fn approval_line(staging: publish.Staging) -> String {
+  "Approve at "
+  <> staging.approval_url
+  <> case staging.expires_at {
+    "" -> ""
+    expires -> " (expires at " <> expires <> ")"
+  }
+  <> "\n"
+}
+
+/// Mix's own wait reads the status every five seconds; so does this one.
+@external(erlang, "timer", "sleep")
+fn sleep(milliseconds: Int) -> Nil

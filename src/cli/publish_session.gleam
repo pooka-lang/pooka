@@ -50,6 +50,12 @@ pub const key_help =
 pub const missing_key =
   "No Hex API key is configured. Set HEX_API_KEY (or HEXPM_API_KEY), or run `pooka publish` in an interactive terminal to enter a key securely."
 
+/// The key the session ended with, after any replacement during the uploads.
+/// A wait for approval reads the staged release with the same key.
+pub fn key(session: Session) -> String {
+  session.key
+}
+
 /// Read credentials only after the author has approved the prepared archives.
 /// Entered keys stay inside this session, without changing the environment.
 pub fn start(
