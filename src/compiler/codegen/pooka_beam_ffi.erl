@@ -11,7 +11,7 @@
 %%% ```
 
 -module(pooka_beam_ffi).
--export([compile/1, prepare_forms/1, compile_prepared/1, compile_jobs/1, compile_jobs/2, with_background/3, pretty/1, runtime_binary/0, runtime_binary_for/1, execute/4, execute_inherited/4, start_test_vm/1, stop_test_vm/1, execute_tests/3, abstract_forms/1, build_fingerprint/0, resource/1, valid_module/2,
+-export([compile/1, prepare_forms/1, compile_prepared/1, compile_jobs/1, compile_jobs/2, with_background/3, pretty/1, runtime_binary/0, runtime_binary_for/1, execute/4, execute_within/5, execute_inherited/4, start_test_vm/1, stop_test_vm/1, execute_tests/3, abstract_forms/1, build_fingerprint/0, resource/1, valid_module/2,
          compile_foreign_erlang/1, run_foreign_compiler/3, discover_elixir_code_paths/0]).
 %% Translate the small Gleam forms.Term algebra into ordinary Erlang atoms, numbers, tuples
 %% and lists before compilation.
@@ -195,6 +195,26 @@ execution_eval(Directory, Module) ->
 execute(Directory, Module, Arguments, Colour) ->
     launch(Directory, execution_eval(Directory, Module), Arguments, Colour).
 
+%% Run like execute/4, but stop a program still running after Timeout milliseconds.
+%% A documentation example that starts a server never returns on its own; the
+%% checker needs its VM gone, not just its port closed.
+%%
+%% ```erlang
+%% execute_within(Ebin, "pooka@app@main", [], false, 10000).
+%% % {ok, Output} | {error, {exited, Output}} | {error, {timed_out, Output}}
+%% ```
+execute_within(Directory, Module, Arguments, Colour, Timeout) ->
+    Deadline = erlang:monotonic_time(millisecond) + Timeout,
+    case open(Directory, execution_eval(Directory, Module), Arguments, Colour) of
+        {error, Missing} -> {error, {exited, Missing}};
+        {ok, Port} ->
+            case collect_until(Port, [], Deadline) of
+                {ok, Output} -> {ok, Output};
+                {error, Output} -> {error, {exited, Output}};
+                {timed_out, Output} -> {error, {timed_out, Output}}
+            end
+    end.
+
 %% Start a fresh VM with inherited standard descriptors. nouse_stdio keeps the port from
 %% capturing or merging the child's terminal streams; the result is its exact exit status.
 execute_inherited(Directory, Module, Arguments, Colour) ->
@@ -292,17 +312,20 @@ application(Directory) ->
 %% Use the deterministic capture launch path for test-facing execution helpers. This path
 %% intentionally differs from interactive descriptor inheritance.
 launch(Directory, Eval, Arguments, Colour) ->
+    case open(Directory, Eval, Arguments, Colour) of
+        {error, _} = Missing -> Missing;
+        {ok, Port} -> collect(Port, [])
+    end.
+
+open(Directory, Eval, Arguments, Colour) ->
     case erl_command() of
         error -> {error, <<"Cannot find erl on PATH">>};
         {ok, Erl, Environment} ->
-            
-            
             {RootEbin, Others} = code_paths(Directory),
-            Port = open_port({spawn_executable, Erl}, [binary, exit_status, stderr_to_stdout,
+            {ok, open_port({spawn_executable, Erl}, [binary, exit_status, stderr_to_stdout,
                     {env, Environment ++ colour_environment(Colour)},
                     {args, ["+S", "2:2", "-noshell", "-pa", RootEbin | Others] ++ ["-eval", lists:flatten(Eval),
-                            "-extra" | [unicode:characters_to_list(A) || A <- Arguments]]}]),
-            collect(Port, [])
+                            "-extra" | [unicode:characters_to_list(A) || A <- Arguments]]}])}
     end.
 
 
@@ -350,6 +373,33 @@ collect(Port, Parts) ->
         {Port, {exit_status, 0}} -> {ok, iolist_to_binary(lists:reverse(Parts))};
         {Port, {exit_status, _}} -> {error, iolist_to_binary(lists:reverse(Parts))}
     end.
+
+collect_until(Port, Parts, Deadline) ->
+    Remaining = max(0, Deadline - erlang:monotonic_time(millisecond)),
+    receive
+        {Port, {data, Data}} -> collect_until(Port, [Data | Parts], Deadline);
+        {Port, {exit_status, 0}} -> {ok, iolist_to_binary(lists:reverse(Parts))};
+        {Port, {exit_status, _}} -> {error, iolist_to_binary(lists:reverse(Parts))}
+    after Remaining ->
+        stop(Port),
+        {timed_out, iolist_to_binary(lists:reverse(Parts))}
+    end.
+
+%% erlexec replaces itself with the emulator, so the port's OS process is the VM.
+stop(Port) ->
+    case erlang:port_info(Port, os_pid) of
+        {os_pid, Pid} ->
+            Id = integer_to_list(Pid),
+            _ = case os:type() of
+                {win32, _} -> os:cmd("taskkill /F /T /PID " ++ Id);
+                _ -> os:cmd("kill -9 " ++ Id)
+            end,
+            ok;
+        undefined -> ok
+    end,
+    try port_close(Port) catch error:badarg -> true end,
+    receive {Port, {exit_status, _}} -> ok after 0 -> ok end.
+
 format(Value) -> unicode:characters_to_binary(io_lib:format("~tp", [Value])).
 
 

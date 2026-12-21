@@ -16,7 +16,7 @@ Commands:
   run [-m <module|package>] [--] [<arguments>...]  Build and execute main()
   test [--verbose|--compact]                       Compile and execute the project's tests
   format [--check] [<file.pooka>...]               Format Pooka source code
-  docs                                             Generate documentation for the project
+  docs [--check]                                   Generate documentation or check its examples
   add <package[@version]> [options]                Add a dependency
   remove <package>                                 Remove a dependency
   deps <command>                                   Manage dependencies

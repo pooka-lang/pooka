@@ -26,7 +26,14 @@ import tools/docgen/html
 /// ```
 pub fn example(language: Option(String), source: String) -> String {
   let lang = case language {
-    Some(lang) -> lang |> string.split(" ") |> list.first |> result.unwrap("")
+    // `pooka no_run` and `pooka,ignore` are Pooka with a note for the
+    // example checker.
+    Some(lang) ->
+      lang
+      |> string.replace(",", " ")
+      |> string.split(" ")
+      |> list.first
+      |> result.unwrap("")
     None -> "pooka"
   }
   let highlighted = case lang {
